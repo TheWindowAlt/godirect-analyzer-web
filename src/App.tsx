@@ -55,7 +55,10 @@ export default function App() {
         datasets: []
       },
       options: {
-        animation: true,
+        animation: {
+          duration: 100,
+          easing: "easeOutQuart"
+        },
         responsive: true,
         maintainAspectRatio: false,
         scales: {
@@ -114,7 +117,7 @@ export default function App() {
       chart.options.scales![axis]!.max = max;
     }
 
-    chart.update("none");
+    chart.update();
   }
 
   onCleanup(() => {
