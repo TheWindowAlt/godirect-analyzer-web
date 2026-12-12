@@ -16,7 +16,7 @@ declare module "@vernier/godirect" {
     }
 
     const godirect: {
-        selectDevice(): Promise<Device>;
+        selectDevice(bluetooth?: boolean): Promise<Device>;
     };
 
     export default godirect;

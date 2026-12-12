@@ -12,6 +12,7 @@
     "@vernier/godirect": "^1.8.3",
     "chart.js": "^4.6.3",
     "chartjs-plugin-zoom": "^3.0.2",
+    "lucide-solid": "^1.91.0",
     "papaparse": "^5.7.1",
     "solid-js": "^1.9.20",
     "text-encoding": "^0.7.0"

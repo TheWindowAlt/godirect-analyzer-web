@@ -1,9 +1,21 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { registerSW } from "virtual:pwa-register";
 import Chart from "chart.js/auto";
 import zoomPlugin from "chartjs-plugin-zoom";
 import godirect from "@vernier/godirect";
 import Papa from "papaparse";
+import {
+  Bluetooth,
+  Usb,
+  MoreVertical,
+  Play,
+  Square,
+  Radio,
+  Trash2,
+  FolderOpen,
+  Download
+} from "lucide-solid";
 
 Chart.register(zoomPlugin);
 
@@ -36,74 +48,6 @@ const DEFAULT_VIEW: ViewRange = {
   yMax: 50
 };
 
-type IconName =
-| "clear"
-| "device"
-| "start"
-| "stop"
-| "theme"
-| "open"
-| "save"
-| "reset"
-| "more";
-
-function Icon(props: { name: IconName }) {
-  return (
-    <svg
-    class="button-icon"
-    viewBox="0 0 24 24"
-    width="18"
-    height="18"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.8"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-    >
-    {props.name === "clear" && <>
-      <path d="M4 7h16" />
-      <path d="M10 11v6M14 11v6M5 7l1 14h12l1-14" />
-      <path d="M9 7V4h6v3" />
-      </>}
-
-      {props.name === "device" && <>
-        <rect x="5" y="3" width="14" height="18" rx="2" />
-        <path d="M9 7h6M9 11h6M9 15h3" />
-        </>}
-
-        {props.name === "start" && <path d="m8 5 12 7-12 7V5Z" />}
-        {props.name === "stop" && <rect x="6" y="6" width="12" height="12" rx="1" />}
-
-        {props.name === "theme" && <>
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
-          </>}
-
-          {props.name === "open" && <>
-            <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-            <path d="M3 10h18" />
-            </>}
-
-            {props.name === "save" && <>
-              <path d="M12 3v12m-5-5 5 5 5-5" />
-              <path d="M5 17v4h14v-4" />
-              </>}
-
-              {props.name === "reset" && <>
-                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                <path d="M3 3v5h5" />
-                </>}
-
-                {props.name === "more" && <>
-                  <circle cx="5" cy="12" r="1" />
-                  <circle cx="12" cy="12" r="1" />
-                  <circle cx="19" cy="12" r="1" />
-                  </>}
-                  </svg>
-  );
-}
-
 registerSW({
   immediate: true,
 
@@ -129,22 +73,28 @@ registerSW({
 
 export default function App() {
   const [device, setDevice] = createSignal<any>(null);
+  const [connectionPickerOpen, setConnectionPickerOpen] = createSignal(false);
   const [sensors, setSensors] = createSignal<Sensor[]>([]);
   const [selected, setSelected] = createSignal<Sensor[]>([]);
   const [readings, setReadings] = createSignal<Reading[]>([]);
   const [collecting, setCollecting] = createSignal(false);
   const [status, setStatus] = createSignal("Ready to connect");
-  const [theme, setTheme] = createSignal<"dark" | "light">(
-    localStorage.getItem("analyzer-theme") === "light" ? "light" : "dark"
-  );
   const [mobileView, setMobileView] = createSignal<"chart" | "table">("chart");
   const [viewMenuOpen, setViewMenuOpen] = createSignal(false);
   const [menuPosition, setMenuPosition] = createSignal({ x: 0, y: 0 });
   const [viewRange, setViewRange] = createSignal({ ...DEFAULT_VIEW });
+  const [viewMenuClosing, setViewMenuClosing] = createSignal(false);
+  const [moreMenuOpen, setMoreMenuOpen] = createSignal(false);
+  const [moreMenuClosing, setMoreMenuClosing] = createSignal(false);
+  const [connectionPickerClosing, setConnectionPickerClosing] = createSignal(false);
 
+  let viewMenuTimer: number | undefined;
+  let moreMenuTimer: number | undefined;
+  let connectionDialogTimer: number | undefined;
   let canvas!: HTMLCanvasElement;
   let fileInput!: HTMLInputElement;
   let chart: Chart | undefined;
+  let chartInteracting = false;
   let startedAt = 0;
   let timeOffset = 0;
   const latestValues = new Map<Sensor, number>();
@@ -157,21 +107,7 @@ export default function App() {
     )
   ];
 
-  function applyTheme(next: "dark" | "light") {
-    const colors = {
-      dark: { background: "#17191b", theme: "#17191b" },
-      light: { background: "#f1f3f4", theme: "#f1f3f4" }
-    };
-
-    document.documentElement.dataset.theme = next;
-    document.querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", colors[next].theme);
-
-    document.body.style.backgroundColor = colors[next].background;
-  }
-
   onMount(() => {
-    document.documentElement.dataset.theme = theme();
 
     chart = new Chart(canvas, {
       type: "line",
@@ -209,44 +145,59 @@ export default function App() {
               mode: "xy",
               wheel: { enabled: true, speed: 0.05 },
               pinch: { enabled: true },
-              drag: {
-                enabled: true,
-                modifierKey: "shift"
+              drag: { enabled: true, modifierKey: "shift" },
+
+              onZoomStart: () => {
+                chartInteracting = true;
               },
-              onZoomComplete: ({ chart }) => snapView(chart)
+              onZoomComplete: ({ chart }) => {
+                chartInteracting = false;
+                snapView(chart);
+              }
             },
             pan: {
-              enabled: false
+              enabled: true,
+              mode: "xy",
+              onPanStart: () => {
+                chartInteracting = true;
+              },
+              onPanComplete: ({ chart }) => {
+                chartInteracting = false;
+                snapView(chart);
+              }
             }
           }
         }
       }
     });
+    const handleOutsidePointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return;
 
-    const closeMenuOnOutsideClick = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Element &&
-        !target.closest(".view-menu, .view-controls-button")
-      ) {
-        setViewMenuOpen(false);
-      }
+      if (!event.target.closest(".view-menu")) closeViewMenu();
+      if (!event.target.closest(".mobile-tools")) closeMoreMenu();
     };
 
-    const closeMenuOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setViewMenuOpen(false);
-    };
+      const handleEscape = (event: KeyboardEvent) => {
+        if (event.key !== "Escape") return;
 
-      document.addEventListener("pointerdown", closeMenuOnOutsideClick);
-      document.addEventListener("keydown", closeMenuOnEscape);
+        closeViewMenu();
+        closeMoreMenu();
+        closeConnectionPicker();
+      };
+
+      document.addEventListener("pointerdown", handleOutsidePointer);
+      document.addEventListener("keydown", handleEscape);
 
       onCleanup(() => {
-        document.removeEventListener("pointerdown", closeMenuOnOutsideClick);
-        document.removeEventListener("keydown", closeMenuOnEscape);
+        document.removeEventListener("pointerdown", handleOutsidePointer);
+        document.removeEventListener("keydown", handleEscape);
       });
   });
 
   onCleanup(() => {
+    window.clearTimeout(viewMenuTimer);
+    window.clearTimeout(moreMenuTimer);
+    window.clearTimeout(connectionDialogTimer);
     chart?.destroy();
   });
 
@@ -279,20 +230,21 @@ export default function App() {
 
     chart.data.datasets = selected().map((_, index) => ({
       label: headers()[index + 1],
-                                                        pointRadius: 0,
-                                                        data: currentReadings
-                                                        .map(row => ({
-                                                          x: row.time,
-                                                          y: row.values[index]
-                                                        }))
-                                                        .filter(point => Number.isFinite(point.y))
+      pointRadius: 0,
+      data: currentReadings
+      .map(row => ({
+        x: row.time,
+        y: row.values[index]
+      }))
+      .filter(point => Number.isFinite(point.y))
     }));
 
-    // Use the normal update so new readings animate.
-    chart.update();
+    if (!chartInteracting) {
+      chart.update();
+    }
   }
 
-  function openViewMenu(x: number, y: number) {
+  function openViewMenu(clientX: number, clientY: number) {
     if (chart) {
       setViewRange({
         xMin: chart.scales.x.min,
@@ -302,11 +254,76 @@ export default function App() {
       });
     }
 
-    setMenuPosition({
-      x: Math.max(8, Math.min(x, window.innerWidth - 250)),
-                    y: Math.max(8, Math.min(y, window.innerHeight - 280))
-    });
+    // Keep these as viewport coordinates; the menu is position: fixed in a Portal.
+    setMenuPosition({ x: clientX, y: clientY });
+    setViewMenuClosing(false);
     setViewMenuOpen(true);
+
+    requestAnimationFrame(() => {
+      const menu = document.querySelector<HTMLElement>(".view-menu");
+      const chartWrap = document.querySelector<HTMLElement>(".chart-wrap");
+      if (!menu || !chartWrap) return;
+
+      const bounds = chartWrap.getBoundingClientRect();
+
+      menu.style.maxWidth =
+      `${Math.max(0, Math.min(bounds.width - 16, innerWidth - 16))}px`;
+      menu.style.maxHeight =
+      `${Math.max(0, Math.min(bounds.height - 16, innerHeight - 16))}px`;
+
+      // Measure on the next frame after applying the size limits.
+      requestAnimationFrame(() => {
+        const width = menu.offsetWidth;
+        const height = menu.offsetHeight;
+
+        setMenuPosition({
+          x: Math.max(bounds.left + 8, Math.min(clientX, bounds.right - width - 8)),
+                        y: Math.max(bounds.top + 8, Math.min(clientY, bounds.bottom - height - 8))
+        });
+      });
+    });
+  }
+
+  function closeViewMenu() {
+    if (!viewMenuOpen() || viewMenuClosing()) return;
+    setViewMenuClosing(true);
+
+    viewMenuTimer = window.setTimeout(() => {
+      setViewMenuOpen(false);
+      setViewMenuClosing(false);
+    }, 180);
+  }
+
+  function openMoreMenu() {
+    window.clearTimeout(moreMenuTimer);
+    setMoreMenuClosing(false);
+    setMoreMenuOpen(true);
+  }
+
+  function closeMoreMenu() {
+    if (!moreMenuOpen() || moreMenuClosing()) return;
+    setMoreMenuClosing(true);
+
+    moreMenuTimer = window.setTimeout(() => {
+      setMoreMenuOpen(false);
+      setMoreMenuClosing(false);
+    }, 180);
+  }
+
+  function openConnectionPicker() {
+    window.clearTimeout(connectionDialogTimer);
+    setConnectionPickerClosing(false);
+    setConnectionPickerOpen(true);
+  }
+
+  function closeConnectionPicker() {
+    if (!connectionPickerOpen() || connectionPickerClosing()) return;
+    setConnectionPickerClosing(true);
+
+    connectionDialogTimer = window.setTimeout(() => {
+      setConnectionPickerOpen(false);
+      setConnectionPickerClosing(false);
+    }, 200);
   }
 
   function applyViewRange() {
@@ -346,12 +363,16 @@ export default function App() {
     setViewMenuOpen(false);
   }
 
-  async function connectDevice() {
+  async function connectDevice(method: "bluetooth" | "usb" = "bluetooth") {
     try {
-      setStatus("Choose a device in the browser prompt…");
+      setStatus(
+        method === "usb"
+        ? "Choose a USB device in the browser prompt…"
+        : "Choose a Bluetooth device in the browser prompt…"
+      );
 
-      // The device picker must be called from a user action.
-      const connectedDevice = await godirect.selectDevice();
+      const connectedDevice =
+      await godirect.selectDevice(method === "bluetooth");
       const availableSensors = (connectedDevice.sensors || []) as Sensor[];
 
       if (!availableSensors.length) {
@@ -555,13 +576,6 @@ export default function App() {
     }
   }
 
-  function toggleTheme() {
-    const next = theme() === "dark" ? "light" : "dark";
-    setTheme(next);
-    localStorage.setItem("analyzer-theme", next);
-    applyTheme(next);
-  }
-
   function setRangeValue(key: keyof ViewRange, value: string) {
     setViewRange(range => ({
       ...range,
@@ -600,17 +614,9 @@ export default function App() {
     <section class="chart-area" aria-label="Chart">
     <div class="area-heading">
     <div>
-    <p>Scroll or pinch to zoom · Shift-drag to zoom an area</p>
+    <p id="desktop-cheading" >Right-click for more options</p>
+    <p id="mobile-cheading" >Tap and hold for more options</p>
     </div>
-
-    <button
-    class="icon-button view-controls-button"
-    onClick={event =>
-      openViewMenu(event.clientX, event.clientY)
-    }
-    >
-    View
-    </button>
     </div>
 
     <div
@@ -623,8 +629,10 @@ export default function App() {
     <canvas ref={canvas} />
 
     <Show when={viewMenuOpen()}>
+    <Portal>
     <div
     class="view-menu"
+    classList={{ closing: viewMenuClosing() }}
     style={{
       left: `${menuPosition().x}px`,
           top: `${menuPosition().y}px`
@@ -682,6 +690,7 @@ export default function App() {
     <button onClick={resetChartView}>Reset view</button>
     </div>
     </div>
+    </Portal>
     </Show>
     </div>
     </section>
@@ -725,12 +734,15 @@ export default function App() {
     disabled={!device() || selected().length === 0}
     onClick={toggleCollection}
     >
-    <Icon name={collecting() ? "stop" : "start"} />
-    <span>{collecting() ? "Stop collection" : "Start collection"}</span>
-    </button>
+    {collecting()
+      ? <Square size={18} aria-hidden="true" />
+      : <Play size={18} aria-hidden="true" />}
+      <span>{collecting() ? "Stop" : "Start"}</span>
+      </button>
 
-    <button class="dock-button" onClick={connectDevice}>
-    <Icon name="device" />
+
+    <button class="dock-button" onClick={openConnectionPicker}>
+    <Radio size={18} aria-hidden="true" />
     <span>Select device</span>
     </button>
     </div>
@@ -741,57 +753,56 @@ export default function App() {
     onClick={clearReadings}
     disabled={collecting()}
     >
-    <Icon name="clear" />
+    <Trash2 size={18} aria-hidden="true" />
     <span>Clear</span>
     </button>
 
-    <button class="dock-button" onClick={toggleTheme}>
-    <Icon name="theme" />
-    <span>{theme() === "dark" ? "Light mode" : "Dark mode"}</span>
-    </button>
-
     <button class="dock-button" onClick={() => fileInput.click()}>
-    <Icon name="open" />
+    <FolderOpen size={18} aria-hidden="true" />
     <span>Open CSV</span>
     </button>
 
     <button class="dock-button" onClick={saveCsv}>
-    <Icon name="save" />
+    <Download size={18} aria-hidden="true" />
     <span>Export CSV</span>
     </button>
     </div>
 
-    <details class="mobile-tools">
-    <summary aria-label="More options" title="More options">
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="12" cy="5" r="1.5" />
-    <circle cx="12" cy="12" r="1.5" />
-    <circle cx="12" cy="19" r="1.5" />
-    </svg>
-    </summary>
-    <div class="mobile-tools-menu">
+    <div class="mobile-tools">
+    <button
+    class="more-button"
+    aria-label="More options"
+    aria-expanded={moreMenuOpen()}
+    onClick={() => moreMenuOpen() ? closeMoreMenu() : openMoreMenu()}
+    >
+    <MoreVertical size={20} aria-hidden="true" />
+    </button>
+
+    <Show when={moreMenuOpen()}>
+    <div
+    class="mobile-tools-menu"
+    classList={{ closing: moreMenuClosing() }}
+    onPointerDown={event => event.stopPropagation()}
+    >
     <button
     class="dock-button"
     onClick={clearReadings}
     disabled={collecting()}
     >
-    <Icon name="clear" />
+    <Trash2 size={18} aria-hidden="true" />
     <span>Clear</span>
     </button>
-    <button class="dock-button" onClick={toggleTheme}>
-    <Icon name="theme" />
-    <span>{theme() === "dark" ? "Light mode" : "Dark mode"}</span>
-    </button>
     <button class="dock-button" onClick={() => fileInput.click()}>
-    <Icon name="open" />
+    <FolderOpen size={18} aria-hidden="true" />
     <span>Open CSV</span>
     </button>
     <button class="dock-button" onClick={saveCsv}>
-    <Icon name="save" />
+    <Download size={18} aria-hidden="true" />
     <span>Export CSV</span>
     </button>
     </div>
-    </details>
+    </Show>
+    </div>
 
     <input
     ref={fileInput}
@@ -827,6 +838,65 @@ export default function App() {
       </div>
       </div>
       </aside>
+
+      <Show when={connectionPickerOpen()}>
+      <div
+      class="connection-backdrop"
+      classList={{ closing: connectionPickerClosing() }}
+      onClick={event => {
+        if (event.target === event.currentTarget) closeConnectionPicker();
+      }}
+      >
+      <section
+      class="connection-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="connection-title"
+      >
+      <div class="dialog-heading">
+      <div>
+      <h2 id="connection-title">Connect a sensor</h2>
+      <p>How is your Go Direct sensor connected?</p>
+      </div>
+      <button
+      class="dialog-close"
+      aria-label="Close"
+      onClick={closeConnectionPicker}
+      >
+      ×
+      </button>
+      </div>
+
+      <div class="connection-options">
+      <button class="connection-option" onClick={() => {
+        closeConnectionPicker();
+        void connectDevice("bluetooth")}}>
+      <span class="connection-option-icon">
+      <Bluetooth size={22} strokeWidth={1.8} aria-hidden="true" />
+      </span>
+      <span>
+      <strong>Bluetooth</strong>
+      <small>supported on most Chromium-based browsers</small>
+      <small>Good mobile support, requires Android 6.0+</small>
+      </span>
+      </button>
+      <button class="connection-option" onClick={() => {
+        closeConnectionPicker();
+        void connectDevice("usb")}}>
+      <span class="connection-option-icon">
+      <Usb size={22} strokeWidth={1.8} aria-hidden="true" />
+      </span>
+      <span>
+      <strong>USB</strong>
+      <small>supported on less Chromium-based browsers</small>
+      <small>Limited mobile support, requires Android 17</small>
+      </span>
+      </button>
+      </div>
+
+      </section>
+      </div>
+      </Show>
       </>
   );
 }
