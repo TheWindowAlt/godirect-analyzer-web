@@ -188,16 +188,18 @@ export default function App() {
         scales: {
           x: {
             type: "linear",
-            min: DEFAULT_VIEW.xMin,
-            max: DEFAULT_VIEW.xMax,
+            min: 0,
+            max: 60,
             title: { display: true, text: "Time (s)" },
-                      ticks: { stepSize: 5 }
+                      ticks: { stepSize: 5, color: "#a1a7ac" },
+                      grid: { color: "#343a3e" }
           },
           y: {
-            min: DEFAULT_VIEW.yMin,
-            max: DEFAULT_VIEW.yMax,
+            min: -50,
+            max: 50,
             title: { display: true, text: "Measurement" },
-            ticks: { stepSize: 10 }
+            ticks: { stepSize: 10, color: "#a1a7ac" },
+            grid: { color: "#343a3e" }
           }
         },
         plugins: {
