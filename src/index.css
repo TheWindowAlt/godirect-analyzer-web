@@ -125,7 +125,7 @@ button, input { font: inherit; }
 
 /* Chart and table */
 .workspace {
-  height: calc(100dvh - 142px);
+  height: calc(100dvh - 265px);
   min-height: 360px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 28vw);
@@ -310,7 +310,6 @@ td { font-size: 14px; }
   border-top: 1px solid var(--border);
 }
 
-.dock-label,
 .empty-note {
   color: var(--muted);
   font-size: 13px;
@@ -451,16 +450,17 @@ td { font-size: 14px; }
   }
 
   .mobile-tools summary {
-    display: flex;
-    align-items: center;
-    min-height: 46px;
-    list-style: none;
-    cursor: pointer;
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    padding: 8px 12px;
-    background: var(--button);
-    font-size: 14px;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+  }
+
+  .mobile-tools summary svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
   }
 
   .mobile-tools summary::-webkit-details-marker { display: none; }
@@ -497,13 +497,10 @@ td { font-size: 14px; }
   }
 }
 
-@media (max-width: 460px) {
-  .workspace { height: calc(100dvh - 265px); }
-  .dock-label { display: none; }
-
+@media (max-width: 400px) {
   .dock-button {
-    padding: 8px 9px;
-    font-size: 13px;
+    padding: 6px 6px;
+    font-size: 12px;
   }
 
   .dock-main-actions { gap: 6px; }

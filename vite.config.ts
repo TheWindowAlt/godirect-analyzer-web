@@ -9,6 +9,7 @@ export default defineConfig({
   plugins: [
     solid(),
     VitePWA({
+      injectRegister: false,
       registerType: "autoUpdate",
       manifest: {
         name: "GoDirect Analyzer",
@@ -17,7 +18,7 @@ export default defineConfig({
         start_url: ".",
         display: "standalone",
         background_color: "#202326",
-        theme_color: "#17191b",
+        theme_color: "#202326",
         icons: [
           {
             src: "/icons/icon-192.png",

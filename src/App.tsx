@@ -1,4 +1,5 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { registerSW } from "virtual:pwa-register";
 import Chart from "chart.js/auto";
 import zoomPlugin from "chartjs-plugin-zoom";
 import godirect from "@vernier/godirect";
@@ -102,6 +103,29 @@ function Icon(props: { name: IconName }) {
                   </svg>
   );
 }
+
+registerSW({
+  immediate: true,
+
+  onRegisteredSW(
+    _url: string,
+    registration: ServiceWorkerRegistration | undefined
+  ) {
+    if (!registration) return;
+
+    window.setInterval(() => {
+      void registration.update();
+    }, 60 * 60 * 1000);
+
+    window.addEventListener("focus", () => {
+      void registration.update();
+    });
+  },
+
+  onRegisterError(error: unknown) {
+    console.error("Service worker registration failed:", error);
+  }
+});
 
 export default function App() {
   const [device, setDevice] = createSignal<any>(null);
@@ -738,9 +762,9 @@ export default function App() {
     <details class="mobile-tools">
     <summary aria-label="More options" title="More options">
     <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="5" cy="12" r="1.5" />
+    <circle cx="12" cy="5" r="1.5" />
     <circle cx="12" cy="12" r="1.5" />
-    <circle cx="19" cy="12" r="1.5" />
+    <circle cx="12" cy="19" r="1.5" />
     </svg>
     </summary>
     <div class="mobile-tools-menu">
@@ -777,8 +801,6 @@ export default function App() {
     </div>
 
     <div class="dock-channels">
-    <span class="dock-label">Channels</span>
-
     <div class="sensor-list">
     <For each={sensors()}>{sensor =>
       <label class="sensor-chip">
