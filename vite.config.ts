@@ -11,13 +11,13 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       manifest: {
-        name: "Go Direct Analyzer",
-        short_name: "Go Direct",
-        description: "Collect and view Go Direct sensor measurements.",
+        name: "GoDirect Analyzer",
+        short_name: "GDA",
+        description: "Collect and view GoDirect sensor measurements.",
         start_url: ".",
         display: "standalone",
-        background_color: "#0b1020",
-        theme_color: "#ff1020",
+        background_color: "#17191b",
+        theme_color: "#17191b",
         icons: [
           {
             src: "/icons/icon-192.png",

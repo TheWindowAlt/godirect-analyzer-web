@@ -480,9 +480,8 @@ td { font-size: 14px; }
   }
 
   .dock-channels {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 8px;
+    flex-direction: column;
+    justify-content: center;
   }
 
   .sensor-list {
@@ -493,8 +492,8 @@ td { font-size: 14px; }
 
   .device-connection {
     width: 100%;
-    justify-content: flex-end;
     margin-left: 0;
+    justify-content: center;
   }
 }
 

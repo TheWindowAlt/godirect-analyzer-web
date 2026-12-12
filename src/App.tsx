@@ -133,6 +133,19 @@ export default function App() {
     )
   ];
 
+  function applyTheme(next: "dark" | "light") {
+    const colors = {
+      dark: { background: "#17191b", theme: "#202326" },
+      light: { background: "#f1f3f4", theme: "#ffffff" }
+    };
+
+    document.documentElement.dataset.theme = next;
+    document.querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", colors[next].theme);
+
+    document.body.style.backgroundColor = colors[next].background;
+  }
+
   onMount(() => {
     document.documentElement.dataset.theme = theme();
 
@@ -519,8 +532,8 @@ export default function App() {
   function toggleTheme() {
     const next = theme() === "dark" ? "light" : "dark";
     setTheme(next);
-    document.documentElement.dataset.theme = next;
     localStorage.setItem("analyzer-theme", next);
+    applyTheme(next);
   }
 
   function setRangeValue(key: keyof ViewRange, value: string) {
@@ -539,12 +552,7 @@ export default function App() {
     </div>
 
     <div class="topbar-status">{status()}</div>
-
-    <div class="mobile-status">
-    <span class="status-dot" />
-    <span>{device()?.name || "No device"}</span>
-    <span>{status()}</span>
-    </div>
+    <div class="mobile-status">{status()}</div>
 
     <nav class="mobile-tabs" aria-label="Choose view">
     <button
@@ -699,7 +707,9 @@ export default function App() {
     <Icon name="device" />
     <span>Select device</span>
     </button>
+    </div>
 
+    <div class="desktop-tools">
     <button
     class="dock-button"
     onClick={clearReadings}
@@ -708,9 +718,7 @@ export default function App() {
     <Icon name="clear" />
     <span>Clear</span>
     </button>
-    </div>
 
-    <div class="desktop-tools">
     <button class="dock-button" onClick={toggleTheme}>
     <Icon name="theme" />
     <span>{theme() === "dark" ? "Light mode" : "Dark mode"}</span>
@@ -728,16 +736,33 @@ export default function App() {
     </div>
 
     <details class="mobile-tools">
-    <summary>More</summary>
+    <summary aria-label="More options" title="More options">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="5" cy="12" r="1.5" />
+    <circle cx="12" cy="12" r="1.5" />
+    <circle cx="19" cy="12" r="1.5" />
+    </svg>
+    </summary>
     <div class="mobile-tools-menu">
+    <button
+    class="dock-button"
+    onClick={clearReadings}
+    disabled={collecting()}
+    >
+    <Icon name="clear" />
+    <span>Clear</span>
+    </button>
     <button class="dock-button" onClick={toggleTheme}>
-    {theme() === "dark" ? "Light mode" : "Dark mode"}
+    <Icon name="theme" />
+    <span>{theme() === "dark" ? "Light mode" : "Dark mode"}</span>
     </button>
     <button class="dock-button" onClick={() => fileInput.click()}>
-    Open CSV
+    <Icon name="open" />
+    <span>Open CSV</span>
     </button>
     <button class="dock-button" onClick={saveCsv}>
-    Export CSV
+    <Icon name="save" />
+    <span>Export CSV</span>
     </button>
     </div>
     </details>
