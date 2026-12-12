@@ -17,7 +17,7 @@ export default defineConfig({
         start_url: ".",
         display: "standalone",
         background_color: "#0b1020",
-        theme_color: "#0b1020",
+        theme_color: "#ff1020",
         icons: [
           {
             src: "/icons/icon-192.png",
