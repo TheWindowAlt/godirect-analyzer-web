@@ -135,8 +135,8 @@ export default function App() {
 
   function applyTheme(next: "dark" | "light") {
     const colors = {
-      dark: { background: "#17191b", theme: "#202326" },
-      light: { background: "#f1f3f4", theme: "#ffffff" }
+      dark: { background: "#17191b", theme: "#17191b" },
+      light: { background: "#f1f3f4", theme: "#f1f3f4" }
     };
 
     document.documentElement.dataset.theme = next;
