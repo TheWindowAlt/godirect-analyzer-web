@@ -16,7 +16,7 @@ export default defineConfig({
         description: "Collect and view GoDirect sensor measurements.",
         start_url: ".",
         display: "standalone",
-        background_color: "#17191b",
+        background_color: "#202326",
         theme_color: "#17191b",
         icons: [
           {
