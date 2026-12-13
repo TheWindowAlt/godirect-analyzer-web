@@ -16,6 +16,7 @@ import {
   FolderOpen,
   Download
 } from "lucide-solid";
+import appIcon from "/src/icon.svg";
 
 Chart.register(zoomPlugin);
 
@@ -587,6 +588,7 @@ export default function App() {
     <>
     <header class="topbar">
     <div class="app-name">
+    <img class="app-icon" src={appIcon} alt="" />
     <strong>Go Direct Analyzer</strong>
     <span class="app-version">v0.1.0</span>
     </div>
