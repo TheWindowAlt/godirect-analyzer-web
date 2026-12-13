@@ -1,1 +1,1 @@
-# GoDirect Analyzer Web
+# Go Direct Analyzer Web

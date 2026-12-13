@@ -9,9 +9,9 @@ export default defineConfig({
       injectRegister: false,
       registerType: "autoUpdate",
       manifest: {
-        name: "GoDirect Analyzer",
-        short_name: "GDA",
-        description: "Collect and view GoDirect sensor measurements.",
+        name: "Go Direct Analyzer",
+        short_name: "GDX Analyzer",
+        description: "Collect and view Go Direct sensor measurements.",
         start_url: ".",
         display: "standalone",
         background_color: "#202326",
