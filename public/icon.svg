@@ -12,14 +12,14 @@
         <rect width="64" height="64" fill="#17191b"/>
 
         <text x="32" y="53" text-anchor="middle"
-              font-family="Arial, sans-serif" font-size="58" font-weight="700"
+              font-family="Roboto, sans-serif" font-size="58" font-weight="700"
               fill="#e4e6e8">G</text>
 
         <path d="M-8 30 L8 40 L24 28 L40 30 L56 22 L72 20 V64 H-8Z"
               fill="#8297aa"/>
 
         <text x="32" y="53" text-anchor="middle"
-              font-family="Arial, sans-serif" font-size="58" font-weight="700"
+              font-family="Roboto, sans-serif" font-size="58" font-weight="700"
               fill="#17191b" clip-path="url(#graph-area)">G</text>
 
         <path d="M-8 30 L8 40 L24 28 L40 30 L56 22 L72 20"
