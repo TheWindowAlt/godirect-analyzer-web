@@ -1,7 +1,8 @@
 {
   "name": "godirect-analyzer-web",
   "private": true,
-  "version": "0.4.3",
+  "version": "0.5.1",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,8 +16,7 @@
     "lucide-solid": "^1.91.0",
     "papaparse": "^5.7.1",
     "solid-js": "^1.9.20",
-    "text-encoding": "^0.7.0",
-    "wrangler": "^4.173.1"
+    "text-encoding": "^0.7.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
@@ -27,7 +27,8 @@
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
     "vite-plugin-pwa": "^2.0.0",
-    "vite-plugin-solid": "^2.11.17"
+    "vite-plugin-solid": "^2.11.17",
+    "wrangler": "^4.173.1"
   },
   "overrides": {
     "workbox-build": {
