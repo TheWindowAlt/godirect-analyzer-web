@@ -1,0 +1,8 @@
+{
+  "name": "godirect-analyzer-web",
+  "compatibility_date": "2026-12-13",
+  "assets": {
+    "directory": "./dist"
+  },
+  "previews": {}
+}

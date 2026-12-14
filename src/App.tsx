@@ -2,22 +2,25 @@ import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { registerSW } from "virtual:pwa-register";
 import Chart from "chart.js/auto";
+import { Colors } from "chart.js";
 import zoomPlugin from "chartjs-plugin-zoom";
 import godirect from "@vernier/godirect";
 import Papa from "papaparse";
 import {
   Bluetooth,
-  Usb,
+  Download,
+  FolderOpen,
   MoreVertical,
   Play,
-  Square,
+  Plus,
   Radio,
+  Square,
   Trash2,
-  FolderOpen,
-  Download
+  Usb,
+  X
 } from "lucide-solid";
 
-Chart.register(zoomPlugin);
+Chart.register(zoomPlugin, Colors);
 
 type Sensor = {
   name?: string;
@@ -27,9 +30,43 @@ type Sensor = {
   on: (event: string, callback: (sensor: Sensor) => void) => void;
 };
 
+type DeviceLike = {
+  name?: string;
+  sensors?: Sensor[];
+  start: (samplePeriodMs: number) => void;
+  stop: () => void;
+};
+
+type Channel = {
+  id: string;
+  deviceId: string;
+  label: string;
+  dataType: string;
+  sensor: Sensor;
+};
+
+type DeviceConnection = {
+  id: string;
+  name: string;
+  device: DeviceLike;
+  channels: Channel[];
+};
+
 type Reading = {
   time: number;
   values: number[];
+};
+
+type Recording = {
+  id: string;
+  name: string;
+  channelLabel: string;
+  dataType: string;
+  sourceChannelId?: string;
+  readings: Reading[];
+  running: boolean;
+  startedAt: number;
+  timeOffset: number;
 };
 
 type ViewRange = {
@@ -41,6 +78,7 @@ type ViewRange = {
 
 const SAMPLE_PERIOD_MS = 250;
 const MAX_CHART_POINTS = 2000;
+
 const DEFAULT_VIEW: ViewRange = {
   xMin: 0,
   xMax: 60,
@@ -57,13 +95,8 @@ registerSW({
   ) {
     if (!registration) return;
 
-    window.setInterval(() => {
-      void registration.update();
-    }, 60 * 60 * 1000);
-
-    window.addEventListener("focus", () => {
-      void registration.update();
-    });
+    window.setInterval(() => void registration.update(), 60 * 60 * 1000);
+    window.addEventListener("focus", () => void registration.update());
   },
 
   onRegisterError(error: unknown) {
@@ -72,134 +105,168 @@ registerSW({
 });
 
 export default function App() {
-  const [device, setDevice] = createSignal<any>(null);
-  const [connectionPickerOpen, setConnectionPickerOpen] = createSignal(false);
-  const [sensors, setSensors] = createSignal<Sensor[]>([]);
-  const [selected, setSelected] = createSignal<Sensor[]>([]);
-  const [readings, setReadings] = createSignal<Reading[]>([]);
-  const [collecting, setCollecting] = createSignal(false);
+  const [devices, setDevices] = createSignal<DeviceConnection[]>([]);
+  const [selectedChannelIds, setSelectedChannelIds] =
+  createSignal<string[]>([]);
+  const [recordings, setRecordings] = createSignal<Recording[]>([]);
+  const [activeRecordingId, setActiveRecordingId] = createSignal<string>();
+  const [compareRecordingIds, setCompareRecordingIds] =
+  createSignal<string[]>([]);
+  const [compareMode, setCompareMode] = createSignal(false);
+
   const [status, setStatus] = createSignal("Ready to connect");
-  const [mobileView, setMobileView] = createSignal<"chart" | "table">("chart");
-  const [viewMenuOpen, setViewMenuOpen] = createSignal(false);
-  const [menuPosition, setMenuPosition] = createSignal({ x: 0, y: 0 });
-  const [viewRange, setViewRange] = createSignal({ ...DEFAULT_VIEW });
-  const [viewMenuClosing, setViewMenuClosing] = createSignal(false);
+  const [connectionPickerOpen, setConnectionPickerOpen] = createSignal(false);
+  const [connectionPickerClosing, setConnectionPickerClosing] =
+  createSignal(false);
   const [moreMenuOpen, setMoreMenuOpen] = createSignal(false);
   const [moreMenuClosing, setMoreMenuClosing] = createSignal(false);
-  const [connectionPickerClosing, setConnectionPickerClosing] = createSignal(false);
+  const [mobileView, setMobileView] =
+  createSignal<"chart" | "table" | "devices">("chart");
+  const [desktopPanel, setDesktopPanel] =
+  createSignal<"table" | "devices">("table");
+  const [viewMenuOpen, setViewMenuOpen] = createSignal(false);
+  const [viewMenuClosing, setViewMenuClosing] = createSignal(false);
+  const [menuPosition, setMenuPosition] = createSignal({ x: 0, y: 0 });
+  const [viewRange, setViewRange] = createSignal({ ...DEFAULT_VIEW });
 
-  let viewMenuTimer: number | undefined;
-  let moreMenuTimer: number | undefined;
-  let connectionDialogTimer: number | undefined;
   let canvas!: HTMLCanvasElement;
   let fileInput!: HTMLInputElement;
   let chart: Chart | undefined;
   let chartInteracting = false;
-  let startedAt = 0;
-  let timeOffset = 0;
-  const latestValues = new Map<Sensor, number>();
-  const sensorsWithListeners = new WeakSet<Sensor>();
+  let chartUpdateFrame = 0;
+  let viewMenuTimer: number | undefined;
+  let connectionDialogTimer: number | undefined;
+  let moreMenuTimer: number | undefined;
 
-  const headers = () => [
+  const startedDevices = new Set<string>();
+  const deviceChannelConfigs = new Map<string, string>();
+
+  const activeRecording = () =>
+  recordings().find(recording => recording.id === activeRecordingId());
+
+  const activeReadings = () => activeRecording()?.readings ?? [];
+
+  const activeHeaders = () => [
     "Time (s)",
-    ...selected().map(sensor =>
-    `${sensor.name || "Sensor"}${sensor.unit ? ` (${sensor.unit})` : ""}`
-    )
+    activeRecording()?.channelLabel ?? "Measurement"
   ];
 
-  onMount(() => {
+  function dataTypeFor(label: string, unit = ""): string {
+    const text = `${label} ${unit}`.toLowerCase();
+    const normalizedUnit = unit
+    .toLowerCase()
+    .replace(/\s+/g, "")
+    .replace(/μ/g, "µ");
 
-    chart = new Chart(canvas, {
-      type: "line",
-      data: {
-        datasets: []
-      },
-      options: {
-        animation: {
-          duration: 100,
-          easing: "easeOutQuart"
-        },
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {
-          x: {
-            type: "linear",
-            min: 0,
-            max: 60,
-            title: { display: true, text: "Time (s)" },
-                      ticks: { stepSize: 5, color: "#a1a7ac" },
-                      grid: { color: "#343a3e" }
-          },
-          y: {
-            min: -50,
-            max: 50,
-            title: { display: true, text: "Measurement" },
-            ticks: { stepSize: 10, color: "#a1a7ac" },
-            grid: { color: "#343a3e" }
-          }
-        },
-        plugins: {
-          zoom: {
-            limits: { x: { min: 0 } },
-            zoom: {
-              mode: "xy",
-              wheel: { enabled: true, speed: 0.05 },
-              pinch: { enabled: true },
-              drag: { enabled: true, modifierKey: "shift" },
+    if (/temperature|\btemp\b|°c|°f|kelvin/.test(text)) {
+      return "temperature";
+    }
+    if (/pressure|kpa|mmhg|psi|\bbar\b/.test(text)) {
+      return "pressure";
+    }
+    if (/force|newton/.test(text) || normalizedUnit === "n") {
+      return "force";
+    }
+    if (/acceleration|accelerometer|m\/s²|m\/s\^2/.test(text)) {
+      return "acceleration";
+    }
+    if (/velocity|\bspeed\b/.test(text)) {
+      return "velocity";
+    }
+    if (/position|distance|displacement|length/.test(text)) {
+      return "position";
+    }
+    if (/voltage|potential|\bvolt\b/.test(text) || normalizedUnit === "v") {
+      return "voltage";
+    }
+    if (/current|\bamp\b|ampere/.test(text) || normalizedUnit === "a") {
+      return "current";
+    }
+    if (/resistance|ohm|Ω/.test(text)) {
+      return "resistance";
+    }
+    if (/light|illuminance|lux/.test(text)) {
+      return "light";
+    }
+    if (/\bph\b/.test(text)) {
+      return "ph";
+    }
 
-              onZoomStart: () => {
-                chartInteracting = true;
-              },
-              onZoomComplete: ({ chart }) => {
-                chartInteracting = false;
-                snapView(chart);
-              }
-            },
-            pan: {
-              enabled: true,
-              mode: "xy",
-              onPanStart: () => {
-                chartInteracting = true;
-              },
-              onPanComplete: ({ chart }) => {
-                chartInteracting = false;
-                snapView(chart);
-              }
-            }
-          }
-        }
-      }
-    });
-    const handleOutsidePointer = (event: PointerEvent) => {
-      if (!(event.target instanceof Element)) return;
+    if (normalizedUnit) return `unit:${normalizedUnit}`;
 
-      if (!event.target.closest(".view-menu")) closeViewMenu();
-      if (!event.target.closest(".mobile-tools")) closeMoreMenu();
-    };
+    const normalizedName = label
+    .replace(/\([^)]*\)/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 
-      const handleEscape = (event: KeyboardEvent) => {
-        if (event.key !== "Escape") return;
+    return `name:${normalizedName}`;
+  }
 
-        closeViewMenu();
-        closeMoreMenu();
-        closeConnectionPicker();
-      };
+  function csvDataType(label: string): string {
+    const unitMatch = label.match(/\(([^)]+)\)\s*$/);
+    const unit = unitMatch?.[1] ?? "";
+    const name = label.replace(/\([^)]*\)\s*$/, "").trim();
 
-      document.addEventListener("pointerdown", handleOutsidePointer);
-      document.addEventListener("keydown", handleEscape);
+    return dataTypeFor(name || label, unit);
+  }
 
-      onCleanup(() => {
-        document.removeEventListener("pointerdown", handleOutsidePointer);
-        document.removeEventListener("keydown", handleEscape);
-      });
-  });
+  function findChannel(channelId?: string) {
+    if (!channelId) return undefined;
 
-  onCleanup(() => {
-    window.clearTimeout(viewMenuTimer);
-    window.clearTimeout(moreMenuTimer);
-    window.clearTimeout(connectionDialogTimer);
-    chart?.destroy();
-  });
+    return devices()
+    .flatMap(connection => connection.channels)
+    .find(channel => channel.id === channelId);
+  }
+
+  function compatibleChannels(recording: Recording) {
+    return devices()
+    .flatMap(connection => connection.channels)
+    .filter(channel => channel.dataType === recording.dataType);
+  }
+
+  function canStartRecording(recording: Recording) {
+    const channel = findChannel(recording.sourceChannelId);
+    if (!channel || channel.dataType !== recording.dataType) return false;
+
+    return !recordings().some(
+      other =>
+      other.id !== recording.id &&
+      other.sourceChannelId === channel.id
+    );
+  }
+
+  function updateChart() {
+    if (!chart) return;
+
+    const plottedRecordings = compareMode()
+    ? recordings().filter(recording =>
+    compareRecordingIds().includes(recording.id)
+    )
+    : activeRecording()
+    ? [activeRecording()!]
+    : [];
+
+    chart.data.datasets = plottedRecordings.map(recording => ({
+      label: `${recording.name} · ${recording.channelLabel}`,
+      pointRadius: 0,
+      borderWidth: 2,
+      data: recording.readings
+      .slice(-MAX_CHART_POINTS)
+      .map(row => ({
+        x: row.time,
+        y: row.values[0]
+      }))
+      .filter(point => Number.isFinite(point.y))
+    }));
+
+    if (!chartInteracting) chart.update("none");
+  }
+
+  function scheduleChartUpdate() {
+    cancelAnimationFrame(chartUpdateFrame);
+    chartUpdateFrame = requestAnimationFrame(updateChart);
+  }
 
   function snapView(activeChart: Chart) {
     for (const [axis, step] of [["x", 5], ["y", 10]] as const) {
@@ -223,28 +290,9 @@ export default function App() {
     activeChart.update("none");
   }
 
-  function updateChart() {
-    if (!chart) return;
-
-    const currentReadings = readings().slice(-MAX_CHART_POINTS);
-
-    chart.data.datasets = selected().map((_, index) => ({
-      label: headers()[index + 1],
-      pointRadius: 0,
-      data: currentReadings
-      .map(row => ({
-        x: row.time,
-        y: row.values[index]
-      }))
-      .filter(point => Number.isFinite(point.y))
-    }));
-
-    if (!chartInteracting) {
-      chart.update();
-    }
-  }
-
   function openViewMenu(clientX: number, clientY: number) {
+    window.clearTimeout(viewMenuTimer);
+
     if (chart) {
       setViewRange({
         xMin: chart.scales.x.min,
@@ -254,31 +302,35 @@ export default function App() {
       });
     }
 
-    // Keep these as viewport coordinates; the menu is position: fixed in a Portal.
     setMenuPosition({ x: clientX, y: clientY });
     setViewMenuClosing(false);
     setViewMenuOpen(true);
 
     requestAnimationFrame(() => {
       const menu = document.querySelector<HTMLElement>(".view-menu");
-      const chartWrap = document.querySelector<HTMLElement>(".chart-wrap");
-      if (!menu || !chartWrap) return;
+      const chartArea = document.querySelector<HTMLElement>(".chart-area");
+      if (!menu || !chartArea) return;
 
-      const bounds = chartWrap.getBoundingClientRect();
+      const bounds = chartArea.getBoundingClientRect();
 
       menu.style.maxWidth =
-      `${Math.max(0, Math.min(bounds.width - 16, innerWidth - 16))}px`;
+      `${Math.max(120, Math.min(bounds.width - 16, innerWidth - 16))}px`;
       menu.style.maxHeight =
-      `${Math.max(0, Math.min(bounds.height - 16, innerHeight - 16))}px`;
+      `${Math.max(100, Math.min(bounds.height - 16, innerHeight - 16))}px`;
 
-      // Measure on the next frame after applying the size limits.
       requestAnimationFrame(() => {
         const width = menu.offsetWidth;
         const height = menu.offsetHeight;
 
         setMenuPosition({
-          x: Math.max(bounds.left + 8, Math.min(clientX, bounds.right - width - 8)),
-                        y: Math.max(bounds.top + 8, Math.min(clientY, bounds.bottom - height - 8))
+          x: Math.max(
+            bounds.left + 8,
+            Math.min(clientX, bounds.right - width - 8)
+          ),
+          y: Math.max(
+            bounds.top + 8,
+            Math.min(clientY, bounds.bottom - height - 8)
+          )
         });
       });
     });
@@ -286,44 +338,19 @@ export default function App() {
 
   function closeViewMenu() {
     if (!viewMenuOpen() || viewMenuClosing()) return;
-    setViewMenuClosing(true);
 
+    setViewMenuClosing(true);
     viewMenuTimer = window.setTimeout(() => {
       setViewMenuOpen(false);
       setViewMenuClosing(false);
     }, 180);
   }
 
-  function openMoreMenu() {
-    window.clearTimeout(moreMenuTimer);
-    setMoreMenuClosing(false);
-    setMoreMenuOpen(true);
-  }
-
-  function closeMoreMenu() {
-    if (!moreMenuOpen() || moreMenuClosing()) return;
-    setMoreMenuClosing(true);
-
-    moreMenuTimer = window.setTimeout(() => {
-      setMoreMenuOpen(false);
-      setMoreMenuClosing(false);
-    }, 180);
-  }
-
-  function openConnectionPicker() {
-    window.clearTimeout(connectionDialogTimer);
-    setConnectionPickerClosing(false);
-    setConnectionPickerOpen(true);
-  }
-
-  function closeConnectionPicker() {
-    if (!connectionPickerOpen() || connectionPickerClosing()) return;
-    setConnectionPickerClosing(true);
-
-    connectionDialogTimer = window.setTimeout(() => {
-      setConnectionPickerOpen(false);
-      setConnectionPickerClosing(false);
-    }, 200);
+  function setRangeValue(key: keyof ViewRange, value: string) {
+    setViewRange(range => ({
+      ...range,
+      [key]: value === "" ? NaN : Number(value)
+    }));
   }
 
   function applyViewRange() {
@@ -336,7 +363,7 @@ export default function App() {
       range.xMin >= range.xMax ||
       range.yMin >= range.yMax
     ) {
-      setStatus("Enter valid axis ranges. Time must start at zero or above.");
+      setStatus("Enter valid chart ranges. Time must be zero or above.");
       return;
     }
 
@@ -344,8 +371,8 @@ export default function App() {
     chart.options.scales!.x!.max = range.xMax;
     chart.options.scales!.y!.min = range.yMin;
     chart.options.scales!.y!.max = range.yMax;
-    chart.update();
-    setViewMenuOpen(false);
+    chart.update("none");
+    closeViewMenu();
   }
 
   function resetChartView() {
@@ -353,17 +380,47 @@ export default function App() {
 
     chart.resetZoom();
     setViewRange({ ...DEFAULT_VIEW });
-
     chart.options.scales!.x!.min = DEFAULT_VIEW.xMin;
     chart.options.scales!.x!.max = DEFAULT_VIEW.xMax;
     chart.options.scales!.y!.min = DEFAULT_VIEW.yMin;
     chart.options.scales!.y!.max = DEFAULT_VIEW.yMax;
-    chart.update();
-
-    setViewMenuOpen(false);
+    chart.update("none");
+    closeViewMenu();
   }
 
-  async function connectDevice(method: "bluetooth" | "usb" = "bluetooth") {
+  function openConnectionPicker() {
+    window.clearTimeout(connectionDialogTimer);
+    setConnectionPickerClosing(false);
+    setConnectionPickerOpen(true);
+  }
+
+  function closeConnectionPicker() {
+    if (!connectionPickerOpen() || connectionPickerClosing()) return;
+
+    setConnectionPickerClosing(true);
+    connectionDialogTimer = window.setTimeout(() => {
+      setConnectionPickerOpen(false);
+      setConnectionPickerClosing(false);
+    }, 180);
+  }
+
+  function openMoreMenu() {
+    window.clearTimeout(moreMenuTimer);
+    setMoreMenuClosing(false);
+    setMoreMenuOpen(true);
+  }
+
+  function closeMoreMenu() {
+    if (!moreMenuOpen() || moreMenuClosing()) return;
+
+    setMoreMenuClosing(true);
+    moreMenuTimer = window.setTimeout(() => {
+      setMoreMenuOpen(false);
+      setMoreMenuClosing(false);
+    }, 120);
+  }
+
+  async function connectDevice(method: "bluetooth" | "usb") {
     try {
       setStatus(
         method === "usb"
@@ -371,136 +428,410 @@ export default function App() {
         : "Choose a Bluetooth device in the browser prompt…"
       );
 
-      const connectedDevice =
-      await godirect.selectDevice(method === "bluetooth");
-      const availableSensors = (connectedDevice.sensors || []) as Sensor[];
+      const device = (await godirect.selectDevice(
+        method === "bluetooth"
+      )) as unknown as DeviceLike;
 
-      if (!availableSensors.length) {
-        setStatus("No sensor channels found.");
+      const sensors = device.sensors ?? [];
+      if (!sensors.length) {
+        setStatus("No sensor channels found on that device.");
         return;
       }
 
-      setDevice(connectedDevice);
-      setSensors(availableSensors);
+      const id = crypto.randomUUID();
+      const connection: DeviceConnection = {
+        id,
+        name: device.name || `Go Direct device ${devices().length + 1}`,
+        device,
+        channels: sensors.map((sensor, index) => {
+          const label =
+          `${sensor.name || "Sensor"}${sensor.unit ? ` (${sensor.unit})` : ""}`;
 
-      const defaultSensor =
-      availableSensors.find(sensor =>
-      sensor.name?.toLowerCase().includes("temp")
-      ) || availableSensors[0];
+          return {
+            id: `${id}:${index}`,
+            deviceId: id,
+            sensor,
+            label,
+            dataType: dataTypeFor(sensor.name || label, sensor.unit || "")
+          };
+        })
+      };
 
-      setSelected([defaultSensor]);
-      setReadings([]);
-      timeOffset = 0;
-      latestValues.clear();
+      connection.channels.forEach(channel => {
+        channel.sensor.on("value-changed", changedSensor => {
+          const value = Number(changedSensor.value);
+          const now = performance.now();
 
-      availableSensors.forEach(sensor => {
-        if (sensorsWithListeners.has(sensor)) return;
+          setRecordings(previous =>
+          previous.map(recording => {
+            if (
+              !recording.running ||
+              recording.sourceChannelId !== channel.id
+            ) {
+              return recording;
+            }
 
-        sensor.on("value-changed", changedSensor => {
-          if (!collecting() || !selected().includes(changedSensor)) return;
-
-          latestValues.set(changedSensor, Number(changedSensor.value));
-
-          const values = selected().map(item =>
-          latestValues.get(item) ?? NaN
+            return {
+              ...recording,
+              readings: [
+                ...recording.readings,
+                {
+                  time:
+                  recording.timeOffset +
+                  (now - recording.startedAt) / 1000,
+                       values: [value]
+                }
+              ]
+            };
+          })
           );
 
-          const time =
-          timeOffset + (performance.now() - startedAt) / 1000;
-
-          setReadings(rows => [...rows, { time, values }]);
-          updateChart();
+          scheduleChartUpdate();
         });
-
-        sensorsWithListeners.add(sensor);
       });
 
-      updateChart();
-      setStatus(`Connected: ${connectedDevice.name || "Go Direct device"}`);
+      setDevices(previous => [...previous, connection]);
+
+      const preferred =
+      connection.channels.find(channel =>
+      channel.sensor.name?.toLowerCase().includes("temp")
+      ) ?? connection.channels[0];
+
+      setSelectedChannelIds(previous =>
+      previous.includes(preferred.id)
+      ? previous
+      : [...previous, preferred.id]
+      );
+
+      setStatus(
+        `Connected to ${connection.name}. Select a channel, then create a recording.`
+      );
     } catch (error) {
       setStatus(`Could not connect: ${String(error)}`);
     }
   }
 
-  function toggleSensor(sensor: Sensor) {
-    if (collecting()) return;
-
-    const next = selected().includes(sensor)
-    ? selected().filter(item => item !== sensor)
-    : [...selected(), sensor];
-
-    setSelected(next);
-    setReadings([]);
-    timeOffset = 0;
-    latestValues.clear();
-    updateChart();
+  function toggleChannel(channelId: string) {
+    setSelectedChannelIds(previous =>
+    previous.includes(channelId)
+    ? previous.filter(id => id !== channelId)
+    : [...previous, channelId]
+    );
   }
 
-  function toggleCollection() {
-    const currentDevice = device();
+  function createRecording() {
+    const selectedChannels = devices()
+    .flatMap(connection => connection.channels)
+    .filter(channel => selectedChannelIds().includes(channel.id));
 
-    if (!currentDevice) {
-      setStatus("Select a device first.");
+    if (!selectedChannels.length) {
+      setStatus("Connect a device and select at least one channel.");
       return;
     }
 
-    if (collecting()) {
-      setCollecting(false);
+    const created: Recording[] = selectedChannels
+    .filter(channel =>
+    !recordings().some(
+      recording => recording.sourceChannelId === channel.id
+    )
+    )
+    .map(channel => ({
+      id: crypto.randomUUID(),
+                     name: channel.label,
+                     channelLabel: channel.label,
+                     dataType: channel.dataType,
+                     sourceChannelId: channel.id,
+                     readings: [],
+                     running: false,
+                     startedAt: 0,
+                     timeOffset: 0
+    }));
 
-      try {
-        currentDevice.stop();
-        setStatus("Collection stopped.");
-      } catch (error) {
-        setStatus(`Could not stop cleanly: ${String(error)}`);
+    if (!created.length) {
+      setStatus("Those sensor channels are already assigned to recordings.");
+      return;
+    }
+
+    setRecordings(previous => [...previous, ...created]);
+    setActiveRecordingId(created[0].id);
+    setCompareMode(false);
+    setStatus(
+      created.length === 1
+      ? `Created recording: ${created[0].name}.`
+      : `Created ${created.length} recordings.`
+    );
+    scheduleChartUpdate();
+  }
+
+  function assignRecordingChannel(recordingId: string, channelId: string) {
+    const recording = recordings().find(item => item.id === recordingId);
+    if (!recording || recording.running) return;
+
+    if (!channelId) {
+      setRecordings(previous =>
+      previous.map(item =>
+      item.id === recordingId
+      ? { ...item, sourceChannelId: undefined }
+      : item
+      )
+      );
+      setStatus(`Unassigned sensor from ${recording.name}.`);
+      return;
+    }
+
+    const channel = findChannel(channelId);
+    if (!channel) {
+      setStatus("That sensor is no longer available in the device list.");
+      return;
+    }
+
+    if (channel.dataType !== recording.dataType) {
+      setStatus("That sensor's data type doesn't match this recording.");
+      return;
+    }
+
+    const owner = recordings().find(
+      item => item.id !== recordingId && item.sourceChannelId === channelId
+    );
+
+    if (owner?.running) {
+      setStatus("Stop the other recording before assigning this sensor.");
+      return;
+    }
+
+    setRecordings(previous =>
+    previous.map(item => {
+      if (item.id === recordingId) {
+        return { ...item, sourceChannelId: channelId };
       }
 
-      return;
-    }
+      if (item.sourceChannelId === channelId) {
+        return { ...item, sourceChannelId: undefined };
+      }
 
-    if (!selected().length) {
-      setStatus("Choose at least one sensor channel.");
-      return;
-    }
+      return item;
+    })
+    );
 
-    try {
-      sensors().forEach(sensor => {
-        sensor.setEnabled(selected().includes(sensor));
-      });
+    setStatus(`Assigned ${channel.label} to ${recording.name}.`);
+  }
 
-      latestValues.clear();
-      timeOffset = readings().length
-      ? readings()[readings().length - 1].time
-      : 0;
-      startedAt = performance.now();
+  function syncDeviceStreams(nextRecordings: Recording[]) {
+    for (const connection of devices()) {
+      const enabledChannelIds = [
+        ...new Set(
+          nextRecordings
+          .filter(recording => recording.running && recording.sourceChannelId)
+          .map(recording => recording.sourceChannelId!)
+          .filter(channelId =>
+          connection.channels.some(channel => channel.id === channelId)
+          )
+        )
+      ].sort();
 
-      setCollecting(true);
-      currentDevice.start(SAMPLE_PERIOD_MS);
-      setStatus("Collecting measurements…");
-    } catch (error) {
-      setCollecting(false);
-      setStatus(`Could not start collection: ${String(error)}`);
+      const config = enabledChannelIds.join("|");
+
+      if (!enabledChannelIds.length) {
+        if (startedDevices.has(connection.id)) {
+          connection.device.stop();
+          startedDevices.delete(connection.id);
+          deviceChannelConfigs.delete(connection.id);
+        }
+
+        connection.channels.forEach(channel =>
+        channel.sensor.setEnabled(false)
+        );
+        continue;
+      }
+
+      const isRunning = startedDevices.has(connection.id);
+      if (
+        isRunning &&
+        deviceChannelConfigs.get(connection.id) === config
+      ) {
+        continue;
+      }
+
+      if (isRunning) {
+        connection.device.stop();
+        startedDevices.delete(connection.id);
+      }
+
+      connection.channels.forEach(channel =>
+      channel.sensor.setEnabled(enabledChannelIds.includes(channel.id))
+      );
+
+      connection.device.start(SAMPLE_PERIOD_MS);
+      startedDevices.add(connection.id);
+      deviceChannelConfigs.set(connection.id, config);
     }
   }
 
-  function clearReadings() {
-    if (collecting()) return;
+  function startRecording(recording: Recording) {
+    const channel = findChannel(recording.sourceChannelId);
 
-    setReadings([]);
-    timeOffset = 0;
-    latestValues.clear();
-    updateChart();
-    setStatus("Readings cleared.");
+    if (!channel || channel.dataType !== recording.dataType) {
+      setStatus("Assign a connected, compatible sensor before recording.");
+      return;
+    }
+
+    const owner = recordings().find(
+      item =>
+      item.id !== recording.id &&
+      item.sourceChannelId === channel.id
+    );
+
+    if (owner) {
+      setStatus(`This sensor is already assigned to ${owner.name}.`);
+      return;
+    }
+
+    const previousTime =
+    recording.readings[recording.readings.length - 1]?.time ?? 0;
+
+    const nextRecordings = recordings().map(item =>
+    item.id === recording.id
+    ? {
+      ...item,
+      running: true,
+      startedAt: performance.now(),
+                                            timeOffset: previousTime
+    }
+    : item
+    );
+
+    setRecordings(nextRecordings);
+
+    try {
+      syncDeviceStreams(nextRecordings);
+      setStatus(`Recording ${recording.name}…`);
+    } catch (error) {
+      const rolledBack = nextRecordings.map(item =>
+      item.id === recording.id ? { ...item, running: false } : item
+      );
+
+      setRecordings(rolledBack);
+
+      try {
+        syncDeviceStreams(rolledBack);
+      } catch {
+        // Preserve the original start error.
+      }
+
+      setStatus(`Could not start recording: ${String(error)}`);
+    }
+
+    scheduleChartUpdate();
+  }
+
+  function stopRecording(recording: Recording) {
+    const nextRecordings = recordings().map(item =>
+    item.id === recording.id ? { ...item, running: false } : item
+    );
+
+    setRecordings(nextRecordings);
+
+    try {
+      syncDeviceStreams(nextRecordings);
+      setStatus(`Stopped ${recording.name}.`);
+    } catch (error) {
+      setStatus(`Stopped recording, but device cleanup failed: ${String(error)}`);
+    }
+
+    scheduleChartUpdate();
+  }
+
+  function toggleRecording(recording: Recording) {
+    if (recording.running) stopRecording(recording);
+    else startRecording(recording);
+  }
+
+  function renameRecording(id: string, name: string) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+
+    setRecordings(previous =>
+    previous.map(recording =>
+    recording.id === id ? { ...recording, name: trimmed } : recording
+    )
+    );
+
+    scheduleChartUpdate();
+  }
+
+  function clearRecording(recording: Recording) {
+    if (recording.running) return;
+
+    setRecordings(previous =>
+    previous.map(item =>
+    item.id === recording.id ? { ...item, readings: [] } : item
+    )
+    );
+
+    setStatus(`Cleared readings from ${recording.name}.`);
+    scheduleChartUpdate();
+  }
+
+  function removeRecording(recording: Recording) {
+    if (recording.running) stopRecording(recording);
+
+    const nextRecordings = recordings().filter(
+      item => item.id !== recording.id
+    );
+
+    setRecordings(nextRecordings);
+    setCompareRecordingIds(previous =>
+    previous.filter(id => id !== recording.id)
+    );
+
+    if (activeRecordingId() === recording.id) {
+      setActiveRecordingId(nextRecordings[0]?.id);
+      setCompareMode(false);
+    }
+
+    scheduleChartUpdate();
+  }
+
+  function toggleCompareSelection(id: string) {
+    setCompareRecordingIds(previous =>
+    previous.includes(id)
+    ? previous.filter(item => item !== id)
+    : [...previous, id]
+    );
+  }
+
+  function toggleCompareMode() {
+    if (compareMode()) {
+      setCompareMode(false);
+      scheduleChartUpdate();
+      return;
+    }
+
+    const chosen = recordings().filter(recording =>
+    compareRecordingIds().includes(recording.id)
+    );
+
+    if (chosen.length < 2) {
+      setStatus("Select at least two recordings to compare.");
+      return;
+    }
+
+    setCompareMode(true);
+    setStatus(`Comparing ${chosen.length} recordings.`);
+    scheduleChartUpdate();
   }
 
   function saveCsv() {
-    if (!readings().length) {
-      setStatus("There is no data to export.");
+    const recording = activeRecording();
+
+    if (!recording?.readings.length) {
+      setStatus("The selected recording has no data to export.");
       return;
     }
 
     const csv = Papa.unparse([
-      headers(),
-                             ...readings().map(row => [row.time, ...row.values])
+      ["Time (s)", recording.channelLabel],
+                             ...recording.readings.map(row => [row.time, row.values[0]])
     ]);
 
     const url = URL.createObjectURL(
@@ -508,7 +839,8 @@ export default function App() {
     );
     const link = document.createElement("a");
     link.href = url;
-    link.download = "go-direct-readings.csv";
+    link.download =
+    `${recording.name.toLowerCase().replaceAll(" ", "-")}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -554,21 +886,31 @@ export default function App() {
         throw new Error("No numeric data rows found.");
       }
 
-      setSelected(csvHeaders.slice(1).map(name => ({
-        name,
-        value: 0,
-        setEnabled: () => {},
-                                                   on: () => {}
-      })));
+      const fileBaseName = file.name.replace(/\.csv$/i, "");
 
-      setReadings(numericRows.map(row => ({
-        time: row[0],
-        values: row.slice(1)
-      })));
+      const imported: Recording[] = csvHeaders.slice(1).map((header, index) => {
+        const channelLabel = header.trim() || `Column ${index + 1}`;
 
-      timeOffset = numericRows[numericRows.length - 1][0];
-      updateChart();
-      setStatus(`Loaded ${numericRows.length} rows from ${file.name}`);
+        return {
+          id: crypto.randomUUID(),
+                                                            name: `${fileBaseName}`,
+                                                            channelLabel,
+                                                            dataType: csvDataType(channelLabel),
+                                                            readings: numericRows.map(row => ({
+                                                              time: row[0],
+                                                              values: [row[index + 1]]
+                                                            })),
+                                                            running: false,
+                                                            startedAt: 0,
+                                                            timeOffset: 0
+        };
+      });
+
+      setRecordings(previous => [...previous, ...imported]);
+      setActiveRecordingId(imported[0]?.id);
+      setCompareMode(false);
+      setStatus(`Imported ${imported.length} recordings from ${file.name}.`);
+      scheduleChartUpdate();
     } catch (error) {
       setStatus(`Could not open CSV: ${String(error)}`);
     } finally {
@@ -576,12 +918,106 @@ export default function App() {
     }
   }
 
-  function setRangeValue(key: keyof ViewRange, value: string) {
-    setViewRange(range => ({
-      ...range,
-      [key]: value === "" ? NaN : Number(value)
-    }));
-  }
+  onMount(() => {
+    chart = new Chart(canvas, {
+      type: "line",
+      data: { datasets: [] },
+      options: {
+        animation: false,
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: {
+            type: "linear",
+            min: DEFAULT_VIEW.xMin,
+            max: DEFAULT_VIEW.xMax,
+            title: { display: true, text: "Time (s)" },
+                      ticks: { stepSize: 5, color: "#a1a7ac" },
+                      grid: { color: "#343a3e" }
+          },
+          y: {
+            min: DEFAULT_VIEW.yMin,
+            max: DEFAULT_VIEW.yMax,
+            title: { display: true, text: "Measurement" },
+            ticks: { stepSize: 10, color: "#a1a7ac" },
+            grid: { color: "#343a3e" }
+          }
+        },
+        plugins: {
+          colors: { forceOverride: true },
+          zoom: {
+            limits: { x: { min: 0 } },
+            zoom: {
+              mode: "xy",
+              wheel: { enabled: true, speed: 0.05 },
+              pinch: { enabled: true },
+              drag: { enabled: true, modifierKey: "shift" },
+              onZoomStart: () => {
+                chartInteracting = true;
+              },
+              onZoomComplete: ({ chart: activeChart }) => {
+                chartInteracting = false;
+                snapView(activeChart);
+                scheduleChartUpdate();
+              }
+            },
+            pan: {
+              enabled: true,
+              mode: "xy",
+              onPanStart: () => {
+                chartInteracting = true;
+              },
+              onPanComplete: ({ chart: activeChart }) => {
+                chartInteracting = false;
+                snapView(activeChart);
+                scheduleChartUpdate();
+              }
+            }
+          }
+        }
+      }
+    });
+
+    const handleOutsidePointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return;
+      if (!event.target.closest(".view-menu")) closeViewMenu();
+      if (!event.target.closest(".mobile-tools")) closeMoreMenu();
+    };
+
+      const handleEscape = (event: KeyboardEvent) => {
+        if (event.key !== "Escape") return;
+        closeViewMenu();
+        closeConnectionPicker();
+        closeMoreMenu();
+      };
+
+      document.addEventListener("pointerdown", handleOutsidePointer);
+      document.addEventListener("keydown", handleEscape);
+
+      onCleanup(() => {
+        document.removeEventListener("pointerdown", handleOutsidePointer);
+        document.removeEventListener("keydown", handleEscape);
+      });
+  });
+
+  onCleanup(() => {
+    window.clearTimeout(viewMenuTimer);
+    window.clearTimeout(connectionDialogTimer);
+    window.clearTimeout(moreMenuTimer);
+    cancelAnimationFrame(chartUpdateFrame);
+
+    devices().forEach(connection => {
+      if (startedDevices.has(connection.id)) {
+        try {
+          connection.device.stop();
+        } catch {
+          // Ignore device cleanup errors while leaving the page.
+        }
+      }
+    });
+
+    chart?.destroy();
+  });
 
   return (
     <>
@@ -608,296 +1044,583 @@ export default function App() {
     >
     Table
     </button>
+    <button
+    classList={{ active: mobileView() === "devices" }}
+    onClick={() => setMobileView("devices")}
+    >
+    Devices
+    </button>
     </nav>
     </header>
 
-    <main class="workspace" data-mobile-view={mobileView()}>
+    <main
+    class="workspace"
+    data-mobile-view={mobileView()}
+    data-desktop-panel={desktopPanel()}
+    >
     <section class="chart-area" aria-label="Chart">
     <div class="area-heading">
-    <div>
-    <p id="desktop-cheading" >Right-click for more options</p>
-    <p id="mobile-cheading" >Tap and hold for more options</p>
-    </div>
-    </div>
-
-    <div
-    class="chart-wrap"
-    onContextMenu={event => {
-      event.preventDefault();
-      openViewMenu(event.clientX, event.clientY);
-    }}
-    >
-    <canvas ref={canvas} />
-
-    <Show when={viewMenuOpen()}>
-    <Portal>
-    <div
-    class="view-menu"
-    classList={{ closing: viewMenuClosing() }}
-    style={{
-      left: `${menuPosition().x}px`,
-          top: `${menuPosition().y}px`
-    }}
-    onPointerDown={event => event.stopPropagation()}
-    >
-    <strong>Chart view</strong>
-
-    <label>
-    Time min
-    <input
-    type="number"
-    value={viewRange().xMin}
-    onInput={event =>
-      setRangeValue("xMin", event.currentTarget.value)
-    }
-    />
-    </label>
-
-    <label>
-    Time max
-    <input
-    type="number"
-    value={viewRange().xMax}
-    onInput={event =>
-      setRangeValue("xMax", event.currentTarget.value)
-    }
-    />
-    </label>
-
-    <label>
-    Y min
-    <input
-    type="number"
-    value={viewRange().yMin}
-    onInput={event =>
-      setRangeValue("yMin", event.currentTarget.value)
-    }
-    />
-    </label>
-
-    <label>
-    Y max
-    <input
-    type="number"
-    value={viewRange().yMax}
-    onInput={event =>
-      setRangeValue("yMax", event.currentTarget.value)
-    }
-    />
-    </label>
-
-    <div class="view-menu-actions">
-    <button onClick={applyViewRange}>Apply range</button>
-    <button onClick={resetChartView}>Reset view</button>
-    </div>
-    </div>
-    </Portal>
-    </Show>
-    </div>
-    </section>
-
-    <section class="table-area" aria-label="Table">
-    <div class="area-heading">
-    <div>
-    <p>{readings().length} samples</p>
-    </div>
-    </div>
-
-    <div class="table-wrap">
-    <table>
-    <thead>
-    <tr>
-    <For each={headers()}>{header => <th>{header}</th>}</For>
-    </tr>
-    </thead>
-    <tbody>
-    <For each={readings()}>{row =>
-      <tr>
-      <td>{row.time.toFixed(3)}</td>
-      <For each={row.values}>{value =>
-        <td>
-        {Number.isFinite(value) ? value.toFixed(3) : "—"}
-        </td>
-      }</For>
-      </tr>
-    }</For>
-    </tbody>
-    </table>
-    </div>
-    </section>
-    </main>
-
-    <aside class="control-dock" aria-label="Controls and sensor channels">
-    <div class="dock-row">
-    <div class="dock-main-actions">
-    <button
-    class="dock-button primary"
-    disabled={!device() || selected().length === 0}
-    onClick={toggleCollection}
-    >
-    {collecting()
-      ? <Square size={18} aria-hidden="true" />
-      : <Play size={18} aria-hidden="true" />}
-      <span>{collecting() ? "Stop" : "Start"}</span>
-      </button>
-
-
-    <button class="dock-button" onClick={openConnectionPicker}>
-    <Radio size={18} aria-hidden="true" />
-    <span>Select device</span>
-    </button>
-    </div>
-
-    <div class="desktop-tools">
-    <button
-    class="dock-button"
-    onClick={clearReadings}
-    disabled={collecting()}
-    >
-    <Trash2 size={18} aria-hidden="true" />
-    <span>Clear</span>
-    </button>
-
-    <button class="dock-button" onClick={() => fileInput.click()}>
-    <FolderOpen size={18} aria-hidden="true" />
-    <span>Open CSV</span>
-    </button>
-
-    <button class="dock-button" onClick={saveCsv}>
-    <Download size={18} aria-hidden="true" />
-    <span>Export CSV</span>
-    </button>
-    </div>
-
-    <div class="mobile-tools">
-    <button
-    class="more-button"
-    aria-label="More options"
-    aria-expanded={moreMenuOpen()}
-    onClick={() => moreMenuOpen() ? closeMoreMenu() : openMoreMenu()}
-    >
-    <MoreVertical size={20} aria-hidden="true" />
-    </button>
-
-    <Show when={moreMenuOpen()}>
-    <div
-    class="mobile-tools-menu"
-    classList={{ closing: moreMenuClosing() }}
-    onPointerDown={event => event.stopPropagation()}
-    >
-    <button
-    class="dock-button"
-    onClick={clearReadings}
-    disabled={collecting()}
-    >
-    <Trash2 size={18} aria-hidden="true" />
-    <span>Clear</span>
-    </button>
-    <button class="dock-button" onClick={() => fileInput.click()}>
-    <FolderOpen size={18} aria-hidden="true" />
-    <span>Open CSV</span>
-    </button>
-    <button class="dock-button" onClick={saveCsv}>
-    <Download size={18} aria-hidden="true" />
-    <span>Export CSV</span>
-    </button>
-    </div>
-    </Show>
-    </div>
-
-    <input
-    ref={fileInput}
-    type="file"
-    accept=".csv,text/csv"
-    hidden
-    onChange={event => openCsv(event.currentTarget.files?.[0])}
-    />
-    </div>
-
-    <div class="dock-channels">
-    <div class="sensor-list">
-    <For each={sensors()}>{sensor =>
-      <label class="sensor-chip">
-      <input
-      type="checkbox"
-      checked={selected().includes(sensor)}
-      disabled={collecting()}
-      onChange={() => toggleSensor(sensor)}
-      />
-      {sensor.name || "Sensor"}
-      {sensor.unit ? ` (${sensor.unit})` : ""}
-      </label>
-    }</For>
-
-    {sensors().length === 0 &&
-      <span class="empty-note">No device selected</span>}
+    <p>
+    {compareMode()
+      ? `Comparing ${compareRecordingIds().length} recordings`
+      : activeRecording()
+      ? `${activeRecording()!.name} · ${activeReadings().length} samples`
+      : "Select a recording to view its chart"}
+      </p>
+      <span class="gesture-hint">
+      Right-click or tap and hold for chart options
+      </span>
       </div>
 
-      <div class="device-connection">
-      <span class="status-dot" />
-      <span>{device()?.name || "No device connected"}</span>
-      </div>
-      </div>
-      </aside>
-
-      <Show when={connectionPickerOpen()}>
       <div
-      class="connection-backdrop"
-      classList={{ closing: connectionPickerClosing() }}
-      onClick={event => {
-        if (event.target === event.currentTarget) closeConnectionPicker();
+      class="chart-wrap"
+      onContextMenu={event => {
+        event.preventDefault();
+        openViewMenu(event.clientX, event.clientY);
       }}
       >
-      <section
-      class="connection-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="connection-title"
-      >
-      <div class="dialog-heading">
-      <div>
-      <h2 id="connection-title">Connect a sensor</h2>
-      <p>How is your Go Direct sensor connected?</p>
-      </div>
-      <button
-      class="dialog-close"
-      aria-label="Close"
-      onClick={closeConnectionPicker}
-      >
-      ×
-      </button>
-      </div>
+      <canvas ref={canvas} />
 
-      <div class="connection-options">
-      <button class="connection-option" onClick={() => {
-        closeConnectionPicker();
-        void connectDevice("bluetooth")}}>
-      <span class="connection-option-icon">
-      <Bluetooth size={22} strokeWidth={1.8} aria-hidden="true" />
-      </span>
-      <span>
-      <strong>Bluetooth</strong>
-      <small>supported on most Chromium-based browsers</small>
-      <small>Good mobile support, requires Android 6.0+</small>
-      </span>
-      </button>
-      <button class="connection-option" onClick={() => {
-        closeConnectionPicker();
-        void connectDevice("usb")}}>
-      <span class="connection-option-icon">
-      <Usb size={22} strokeWidth={1.8} aria-hidden="true" />
-      </span>
-      <span>
-      <strong>USB</strong>
-      <small>supported on less Chromium-based browsers</small>
-      <small>Limited mobile support, requires Android 17</small>
-      </span>
-      </button>
-      </div>
+      <Show when={viewMenuOpen()}>
+      <Portal>
+      <div
+      class="view-menu"
+      classList={{ closing: viewMenuClosing() }}
+      style={{
+        left: `${menuPosition().x}px`,
+          top: `${menuPosition().y}px`
+      }}
+      onPointerDown={event => event.stopPropagation()}
+      >
+      <strong>Chart view</strong>
 
+      <label>
+      Time min
+      <input
+      type="number"
+      value={viewRange().xMin}
+      onInput={event =>
+        setRangeValue("xMin", event.currentTarget.value)
+      }
+      />
+      </label>
+
+      <label>
+      Time max
+      <input
+      type="number"
+      value={viewRange().xMax}
+      onInput={event =>
+        setRangeValue("xMax", event.currentTarget.value)
+      }
+      />
+      </label>
+
+      <label>
+      Y min
+      <input
+      type="number"
+      value={viewRange().yMin}
+      onInput={event =>
+        setRangeValue("yMin", event.currentTarget.value)
+      }
+      />
+      </label>
+
+      <label>
+      Y max
+      <input
+      type="number"
+      value={viewRange().yMax}
+      onInput={event =>
+        setRangeValue("yMax", event.currentTarget.value)
+      }
+      />
+      </label>
+
+      <div class="view-menu-actions">
+      <button onClick={applyViewRange}>Apply range</button>
+      <button onClick={resetChartView}>Reset view</button>
+      </div>
+      </div>
+      </Portal>
+      </Show>
+      </div>
       </section>
+
+      <section class="side-panel" aria-label="Data and devices">
+      <nav class="panel-tabs" aria-label="Choose panel">
+      <button
+      classList={{ active: desktopPanel() === "table" }}
+      onClick={() => setDesktopPanel("table")}
+      >
+      Table
+      </button>
+      <button
+      classList={{ active: desktopPanel() === "devices" }}
+      onClick={() => setDesktopPanel("devices")}
+      >
+      Devices
+      </button>
+      </nav>
+
+      <div class="panel-table">
+      <div class="panel-heading">
+      <strong>
+      {activeRecording()?.name ?? "No recording selected"}
+      </strong>
+      <span>{activeReadings().length} samples</span>
+      </div>
+
+      <div class="table-wrap">
+      <table>
+      <thead>
+      <tr>
+      <For each={activeHeaders()}>
+      {header => <th>{header}</th>}
+      </For>
+      </tr>
+      </thead>
+      <tbody>
+      <For each={activeReadings()}>
+      {row => (
+        <tr>
+        <td>{row.time.toFixed(3)}</td>
+        <td>
+        {Number.isFinite(row.values[0])
+          ? row.values[0].toFixed(3)
+          : "—"}
+          </td>
+          </tr>
+      )}
+      </For>
+      </tbody>
+      </table>
+      </div>
+      </div>
+
+      <div class="panel-devices">
+      <section class="management-section" aria-label="Connected devices">
+      <div class="section-heading">
+      <div>
+      <strong>Connected devices</strong>
+      <span>{devices().length}</span>
+      </div>
+      </div>
+
+      <Show
+      when={devices().length > 0}
+      fallback={<p class="empty-note">No devices connected yet.</p>}
+      >
+      <div class="device-list">
+      <For each={devices()}>
+      {connection => (
+        <article class="device-card">
+        <div class="device-card-heading">
+        <strong>{connection.name}</strong>
+        <span>{connection.channels.length} channels</span>
+        </div>
+
+        <div class="channel-list">
+        <For each={connection.channels}>
+        {channel => (
+          <label class="channel-option">
+          <input
+          type="checkbox"
+          checked={selectedChannelIds().includes(channel.id)}
+          onChange={() => toggleChannel(channel.id)}
+          />
+          <span>{channel.label}</span>
+          </label>
+        )}
+        </For>
+        </div>
+        </article>
+      )}
+      </For>
       </div>
       </Show>
-      </>
+
+      <button
+      class="dock-button new-recording-button"
+      disabled={
+        !selectedChannelIds().some(
+          id =>
+          !recordings().some(
+            recording => recording.sourceChannelId === id
+          )
+        )
+      }
+      onClick={createRecording}
+      >
+      <Plus size={17} aria-hidden="true" />
+      <span>New recording from selected channels</span>
+      </button>
+      </section>
+
+      <section class="management-section" aria-label="Recordings">
+      <div class="section-heading">
+      <div>
+      <strong>Recordings</strong>
+      <span>{recordings().length}</span>
+      </div>
+      </div>
+
+      <p class="empty-note">
+      Select recordings to compare, then use Compare.
+      </p>
+
+      <Show
+      when={recordings().length > 0}
+      fallback={<p class="empty-note">No recordings yet.</p>}
+      >
+      <div class="recording-list">
+      <For each={recordings()}>
+      {recording => (
+        <article
+        class="recording-card"
+        classList={{
+          selected: activeRecordingId() === recording.id,
+                     recording: recording.running
+        }}
+        >
+        <div class="recording-main">
+        <label
+        class="compare-check"
+        title="Select for comparison"
+        >
+        <input
+        type="checkbox"
+        checked={compareRecordingIds().includes(recording.id)}
+        onChange={() =>
+          toggleCompareSelection(recording.id)
+        }
+        />
+        <span class="sr-only">
+        Compare {recording.name}
+        </span>
+        </label>
+
+        <button
+        class="recording-select"
+        onClick={() => {
+          setActiveRecordingId(recording.id);
+          setCompareMode(false);
+          scheduleChartUpdate();
+        }}
+        >
+        <span class="recording-name">{recording.name}</span>
+        <span class="recording-meta">
+        {recording.dataType} · {recording.readings.length} samples
+        </span>
+        </button>
+
+        <span class="recording-indicator" />
+        </div>
+
+        <div class="recording-controls">
+        <select
+        class="recording-channel-select"
+        aria-label={`Assign sensor to ${recording.name}`}
+        value={recording.sourceChannelId ?? ""}
+        disabled={recording.running}
+        onChange={event =>
+          assignRecordingChannel(
+            recording.id,
+            event.currentTarget.value
+          )
+        }
+        >
+        <option value="">Unassigned</option>
+        <For each={compatibleChannels(recording)}>
+        {channel => {
+          const owner = recordings().find(
+            item =>
+            item.id !== recording.id &&
+            item.sourceChannelId === channel.id
+          );
+
+          return (
+            <option
+            value={channel.id}
+            disabled={!!owner?.running}
+            >
+            {channel.label}
+            {owner
+              ? ` · assigned to ${owner.name}`
+              : ""}
+              </option>
+          );
+        }}
+        </For>
+        </select>
+
+        <input
+        class="rename-input"
+        aria-label={`Rename ${recording.name}`}
+        value={recording.name}
+        onChange={event =>
+          renameRecording(
+            recording.id,
+            event.currentTarget.value
+          )
+        }
+        />
+
+        <button
+        class="recording-icon-button"
+        aria-label={
+          recording.running
+          ? "Stop recording"
+          : "Start recording"
+        }
+        disabled={
+          !recording.running &&
+          !canStartRecording(recording)
+        }
+        onClick={() => toggleRecording(recording)}
+        >
+        {recording.running
+          ? <Square size={16} aria-hidden="true" />
+          : <Play size={16} aria-hidden="true" />}
+          </button>
+
+          <button
+          class="recording-icon-button"
+          aria-label="Clear recording readings"
+          disabled={recording.running}
+          onClick={() => clearRecording(recording)}
+          >
+          <Trash2 size={16} aria-hidden="true" />
+          </button>
+
+          <button
+          class="recording-icon-button danger"
+          aria-label={`Delete ${recording.name}`}
+          onClick={() => removeRecording(recording)}
+          >
+          <X size={16} aria-hidden="true" />
+          </button>
+          </div>
+          </article>
+      )}
+      </For>
+      </div>
+      </Show>
+
+      <button
+      class="dock-button compare-button"
+      classList={{ active: compareMode() }}
+      disabled={
+        compareRecordingIds().length < 2 && !compareMode()
+      }
+      onClick={toggleCompareMode}
+      >
+      {compareMode()
+        ? "Exit comparison"
+        : "Compare selected recordings"}
+        </button>
+        </section>
+        </div>
+        </section>
+        </main>
+
+        <aside class="control-dock" aria-label="Recording controls">
+        <div class="dock-row">
+        <div class="dock-main-actions">
+        <button
+        class="dock-button primary"
+        disabled={
+          !activeRecording() ||
+          (!activeRecording()!.running &&
+          !canStartRecording(activeRecording()!))
+        }
+        onClick={() => {
+          const recording = activeRecording();
+          if (recording) toggleRecording(recording);
+        }}
+        >
+        {activeRecording()?.running
+          ? <Square size={18} aria-hidden="true" />
+          : <Play size={18} aria-hidden="true" />}
+          <span>
+          {activeRecording()?.running ? "Stop" : "Start"}
+          </span>
+          </button>
+
+          <button
+          class="dock-button"
+          onClick={openConnectionPicker}
+          >
+          <Radio size={18} aria-hidden="true" />
+          <span>Connect device</span>
+          </button>
+          </div>
+
+          <div class="desktop-tools">
+          <button
+          class="dock-button"
+          onClick={() => fileInput.click()}
+          >
+          <FolderOpen size={18} aria-hidden="true" />
+          <span>Open CSV</span>
+          </button>
+
+          <button class="dock-button" onClick={saveCsv}>
+          <Download size={18} aria-hidden="true" />
+          <span>Export active</span>
+          </button>
+
+          <button
+          class="dock-button"
+          disabled={!activeRecording() || activeRecording()!.running}
+          onClick={() => {
+            const recording = activeRecording();
+            if (recording) clearRecording(recording);
+          }}
+          >
+          <Trash2 size={18} aria-hidden="true" />
+          <span>Clear active</span>
+          </button>
+          </div>
+
+          <div class="mobile-tools">
+          <button
+          class="more-button"
+          aria-label="More options"
+          aria-expanded={moreMenuOpen()}
+          onClick={() =>
+            moreMenuOpen() ? closeMoreMenu() : openMoreMenu()
+          }
+          >
+          <MoreVertical size={20} aria-hidden="true" />
+          </button>
+
+          <Show when={moreMenuOpen()}>
+          <div
+          class="mobile-tools-menu"
+          classList={{ closing: moreMenuClosing() }}
+          onPointerDown={event => event.stopPropagation()}
+          >
+          <button
+          class="dock-button"
+          onClick={() => {
+            closeMoreMenu();
+            fileInput.click();
+          }}
+          >
+          <FolderOpen size={17} aria-hidden="true" />
+          <span>Open CSV</span>
+          </button>
+
+          <button
+          class="dock-button"
+          onClick={() => {
+            closeMoreMenu();
+            saveCsv();
+          }}
+          >
+          <Download size={17} aria-hidden="true" />
+          <span>Export active</span>
+          </button>
+
+          <button
+          class="dock-button"
+          disabled={!activeRecording() || activeRecording()!.running}
+          onClick={() => {
+            closeMoreMenu();
+            const recording = activeRecording();
+            if (recording) clearRecording(recording);
+          }}
+          >
+          <Trash2 size={17} aria-hidden="true" />
+          <span>Clear active</span>
+          </button>
+          </div>
+          </Show>
+          </div>
+
+          <input
+          ref={fileInput}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={event => openCsv(event.currentTarget.files?.[0])}
+          />
+          </div>
+
+          <Show when={connectionPickerOpen()}>
+          <div
+          class="connection-backdrop"
+          classList={{ closing: connectionPickerClosing() }}
+          onClick={event => {
+            if (event.target === event.currentTarget) {
+              closeConnectionPicker();
+            }
+          }}
+          >
+          <section
+          class="connection-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="connection-title"
+          >
+          <div class="dialog-heading">
+          <div>
+          <h2 id="connection-title">Connect a sensor</h2>
+          <p>Choose how this Go Direct device is connected.</p>
+          </div>
+
+          <button
+          class="dialog-close"
+          aria-label="Close"
+          onClick={closeConnectionPicker}
+          >
+          ×
+          </button>
+          </div>
+
+          <div class="connection-options">
+          <button
+          class="connection-option"
+          onClick={() => {
+            closeConnectionPicker();
+            void connectDevice("bluetooth");
+          }}
+          >
+          <span class="connection-option-icon">
+          <Bluetooth size={22} aria-hidden="true" />
+          </span>
+          <span>
+          <strong>Bluetooth</strong>
+          <small>
+          Choose a Bluetooth sensor in the browser prompt.
+          </small>
+          </span>
+          </button>
+
+          <button
+          class="connection-option"
+          onClick={() => {
+            closeConnectionPicker();
+            void connectDevice("usb");
+          }}
+          >
+          <span class="connection-option-icon">
+          <Usb size={22} aria-hidden="true" />
+          </span>
+          <span>
+          <strong>USB</strong>
+          <small>
+          Choose a USB sensor in the browser prompt.
+          </small>
+          </span>
+          </button>
+          </div>
+          </section>
+          </div>
+          </Show>
+          </aside>
+          </>
   );
 }
