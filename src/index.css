@@ -919,7 +919,6 @@ input:focus-visible {
     flex-basis: 32px;
   }
 
-  .app-version,
   .topbar-status {
     display: none;
   }
