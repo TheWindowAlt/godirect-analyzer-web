@@ -15,7 +15,8 @@
     "lucide-solid": "^1.91.0",
     "papaparse": "^5.7.1",
     "solid-js": "^1.9.20",
-    "text-encoding": "^0.7.0"
+    "text-encoding": "^0.7.0",
+    "wrangler": "^4.173.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
