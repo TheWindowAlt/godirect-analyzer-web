@@ -1,4 +1,4 @@
-<img width="150" height="150" alt="icon" src="public/icon.svg" />
+<img width="150" height="150" alt="icon" src="app/public/icon.svg" />
 
 # Go Direct Analyzer Web
 Go Direct Analyzer Web is a web app for using Go Direct sensors in your browser. Build on Vite with SolidJS.
