@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { registerSW } from "virtual:pwa-register";
 import Chart from "chart.js/auto";
@@ -17,7 +17,8 @@ import {
   Square,
   Trash2,
   Usb,
-  X
+  X,
+  Settings
 } from "lucide-solid";
 
 Chart.register(zoomPlugin, Colors);
@@ -35,6 +36,8 @@ type DeviceLike = {
   sensors?: Sensor[];
   start: (samplePeriodMs: number) => void;
   stop: () => void;
+  close: () => Promise<unknown>;
+  on: (event: string, callback: (...args: unknown[]) => void) => unknown;
 };
 
 type Channel = {
@@ -76,9 +79,6 @@ type ViewRange = {
   yMax: number;
 };
 
-const SAMPLE_PERIOD_MS = 250;
-const MAX_CHART_POINTS = 2000;
-
 const DEFAULT_VIEW: ViewRange = {
   xMin: 0,
   xMax: 60,
@@ -113,7 +113,6 @@ export default function App() {
   const [compareRecordingIds, setCompareRecordingIds] =
   createSignal<string[]>([]);
   const [compareMode, setCompareMode] = createSignal(false);
-
   const [status, setStatus] = createSignal("Ready to connect");
   const [connectionPickerOpen, setConnectionPickerOpen] = createSignal(false);
   const [connectionPickerClosing, setConnectionPickerClosing] =
@@ -128,18 +127,29 @@ export default function App() {
   const [viewMenuClosing, setViewMenuClosing] = createSignal(false);
   const [menuPosition, setMenuPosition] = createSignal({ x: 0, y: 0 });
   const [viewRange, setViewRange] = createSignal({ ...DEFAULT_VIEW });
+  const samplePeriodMs = () =>
+  Math.max(10, Math.round(1000 / sampleRateHz()));
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [settingsClosing, setSettingsClosing] = createSignal(false);
+  const savedSettings = loadSettings();
+  const [sampleRateHz, setSampleRateHz] = createSignal(savedSettings.sampleRateHz);
+  const [performanceMode, setPerformanceMode] = createSignal(savedSettings.performanceMode);
+  const SETTINGS_KEY = "gdx-analyzer-settings";
 
   let canvas!: HTMLCanvasElement;
   let fileInput!: HTMLInputElement;
   let chart: Chart | undefined;
+  let chartUpdateTimer: number | undefined;
   let chartInteracting = false;
-  let chartUpdateFrame = 0;
   let viewMenuTimer: number | undefined;
   let connectionDialogTimer: number | undefined;
   let moreMenuTimer: number | undefined;
-
+  let settingsTimer: number | undefined;
+  let pendingSamples: { channelId: string; now: number; value: number }[] = [];
+  let sampleFlushTimer: number | undefined;
   const startedDevices = new Set<string>();
   const deviceChannelConfigs = new Map<string, string>();
+  let lastBluetoothDevice: BluetoothDevice | undefined;
 
   const activeRecording = () =>
   recordings().find(recording => recording.id === activeRecordingId());
@@ -150,6 +160,27 @@ export default function App() {
     "Time (s)",
     activeRecording()?.channelLabel ?? "Measurement"
   ];
+
+  if (navigator.bluetooth) {
+    const originalRequestDevice = navigator.bluetooth.requestDevice.bind(navigator.bluetooth);
+
+    navigator.bluetooth.requestDevice = async options => {
+      const device = await originalRequestDevice(options);
+      lastBluetoothDevice = device;
+      return device;
+    };
+  }
+
+  createEffect(() => {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({
+        sampleRateHz: sampleRateHz(),
+                     performanceMode: performanceMode()
+      })
+    );
+    document.documentElement.classList.toggle("performance-mode", performanceMode());
+  });
 
   function dataTypeFor(label: string, unit = ""): string {
     const text = `${label} ${unit}`.toLowerCase();
@@ -247,12 +278,13 @@ export default function App() {
     ? [activeRecording()!]
     : [];
 
+    chart.options.plugins!.decimation!.enabled = performanceMode();
+
     chart.data.datasets = plottedRecordings.map(recording => ({
       label: `${recording.name} · ${recording.channelLabel}`,
       pointRadius: 0,
       borderWidth: 2,
       data: recording.readings
-      .slice(-MAX_CHART_POINTS)
       .map(row => ({
         x: row.time,
         y: row.values[0]
@@ -264,8 +296,19 @@ export default function App() {
   }
 
   function scheduleChartUpdate() {
-    cancelAnimationFrame(chartUpdateFrame);
-    chartUpdateFrame = requestAnimationFrame(updateChart);
+    if (!performanceMode()) {
+      window.clearTimeout(chartUpdateTimer);
+      chartUpdateTimer = undefined;
+      updateChart();
+      return;
+    }
+
+    if (chartUpdateTimer !== undefined) return;
+
+    chartUpdateTimer = window.setTimeout(() => {
+      chartUpdateTimer = undefined;
+      updateChart();
+    }, 250);
   }
 
   function snapView(activeChart: Chart) {
@@ -344,6 +387,42 @@ export default function App() {
       setViewMenuOpen(false);
       setViewMenuClosing(false);
     }, 180);
+  }
+
+  function openSettings() {
+    window.clearTimeout(settingsTimer);
+    setSettingsClosing(false);
+    setSettingsOpen(true);
+    closeMoreMenu();
+  }
+
+  function closeSettings() {
+    if (!settingsOpen() || settingsClosing()) return;
+
+    setSettingsClosing(true);
+    settingsTimer = window.setTimeout(() => {
+      setSettingsOpen(false);
+      setSettingsClosing(false);
+    }, 180);
+  }
+
+  function loadSettings() {
+    const fallback = { sampleRateHz: 4, performanceMode: false };
+
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
+      const rate = Number(parsed.sampleRateHz);
+
+      return {
+        sampleRateHz:
+        Number.isFinite(rate) && rate >= 0.1 && rate <= 100
+        ? rate
+        : fallback.sampleRateHz,
+        performanceMode: parsed.performanceMode === true
+      };
+    } catch {
+      return fallback;
+    }
   }
 
   function setRangeValue(key: keyof ViewRange, value: string) {
@@ -438,6 +517,8 @@ export default function App() {
         return;
       }
 
+      console.log("debug device", method, device, Object.keys(device));
+
       const id = crypto.randomUUID();
       const connection: DeviceConnection = {
         id,
@@ -456,6 +537,37 @@ export default function App() {
           };
         })
       };
+
+      const channelIds = new Set(connection.channels.map(channel => channel.id));
+
+      connection.device.on("device-closed", () => {
+        startedDevices.delete(connection.id);
+        deviceChannelConfigs.delete(connection.id);
+
+        setDevices(previous =>
+        previous.filter(item => item.id !== connection.id)
+        );
+
+        setSelectedChannelIds(previous =>
+        previous.filter(id => !channelIds.has(id))
+        );
+
+        setRecordings(previous =>
+        previous.map(recording =>
+        recording.sourceChannelId &&
+        channelIds.has(recording.sourceChannelId)
+        ? {
+          ...recording,
+          sourceChannelId: undefined,
+          running: false
+        }
+        : recording
+        )
+        );
+
+        setStatus(`Disconnected: ${connection.name}. Recorded data was kept.`);
+        scheduleChartUpdate();
+      });
 
       connection.channels.forEach(channel => {
         channel.sensor.on("value-changed", changedSensor => {
@@ -497,11 +609,7 @@ export default function App() {
       channel.sensor.name?.toLowerCase().includes("temp")
       ) ?? connection.channels[0];
 
-      setSelectedChannelIds(previous =>
-      previous.includes(preferred.id)
-      ? previous
-      : [...previous, preferred.id]
-      );
+      setSelectedChannelIds([preferred.id]);
 
       setStatus(
         `Connected to ${connection.name}. Select a channel, then create a recording.`
@@ -561,6 +669,14 @@ export default function App() {
       : `Created ${created.length} recordings.`
     );
     scheduleChartUpdate();
+  }
+
+  async function disconnectDevice(connection: DeviceConnection) {
+    try {
+      await connection.device.close();
+    } catch (error) {
+      setStatus(`Could not disconnect ${connection.name}: ${String(error)}`);
+    }
   }
 
   function assignRecordingChannel(recordingId: string, channelId: string) {
@@ -661,13 +777,14 @@ export default function App() {
       channel.sensor.setEnabled(enabledChannelIds.includes(channel.id))
       );
 
-      connection.device.start(SAMPLE_PERIOD_MS);
+      connection.device.start(samplePeriodMs());
       startedDevices.add(connection.id);
       deviceChannelConfigs.set(connection.id, config);
     }
   }
 
   function startRecording(recording: Recording) {
+    flushSamples();
     const channel = findChannel(recording.sourceChannelId);
 
     if (!channel || channel.dataType !== recording.dataType) {
@@ -725,6 +842,7 @@ export default function App() {
   }
 
   function stopRecording(recording: Recording) {
+    flushSamples();
     const nextRecordings = recordings().map(item =>
     item.id === recording.id ? { ...item, running: false } : item
     );
@@ -737,6 +855,67 @@ export default function App() {
     } catch (error) {
       setStatus(`Stopped recording, but device cleanup failed: ${String(error)}`);
     }
+
+    scheduleChartUpdate();
+  }
+
+  function changeSampleRate(value: string) {
+    const rate = Number(value);
+    if (!Number.isFinite(rate) || rate < 0.1 || rate > 100) {
+      setStatus("Sampling rate must be between 0.1 and 100 Hz.");
+      return;
+    }
+
+    if (recordings().some(recording => recording.running)) {
+      setStatus("Stop all recordings before changing the sampling rate.");
+      return;
+    }
+
+    setSampleRateHz(rate);
+    setStatus(`Sampling rate set to ${rate} Hz.`);
+  }
+
+  function queueSample(channelId: string, now: number, value: number) {
+    pendingSamples.push({ channelId, now, value });
+
+    if (!performanceMode()) {
+      flushSamples();
+      return;
+    }
+
+    if (sampleFlushTimer === undefined) {
+      sampleFlushTimer = window.setTimeout(flushSamples, 250);
+    }
+  }
+
+  function flushSamples() {
+    window.clearTimeout(sampleFlushTimer);
+    sampleFlushTimer = undefined;
+
+    if (!pendingSamples.length) return;
+
+    const batch = pendingSamples;
+    pendingSamples = [];
+
+    setRecordings(previous =>
+    previous.map(recording => {
+      if (!recording.running || !recording.sourceChannelId) return recording;
+
+      const mine = batch.filter(
+        sample => sample.channelId === recording.sourceChannelId
+      );
+      if (!mine.length) return recording;
+
+      recording.readings.push(
+        ...mine.map(sample => ({
+          time: recording.timeOffset + (sample.now - recording.startedAt) / 1000,
+                               values: [sample.value]
+        }))
+      );
+
+      return { ...recording };
+    })
+    );
 
     scheduleChartUpdate();
   }
@@ -994,9 +1173,18 @@ export default function App() {
       document.addEventListener("pointerdown", handleOutsidePointer);
       document.addEventListener("keydown", handleEscape);
 
+      const handleRejection = (event: PromiseRejectionEvent) => {
+        setStatus(
+          `Device error: ${String(event.reason)}. Try disconnecting and reconnecting.`
+        );
+      };
+
+      window.addEventListener("unhandledrejection", handleRejection);
+
       onCleanup(() => {
         document.removeEventListener("pointerdown", handleOutsidePointer);
         document.removeEventListener("keydown", handleEscape);
+        window.removeEventListener("unhandledrejection", handleRejection);
       });
   });
 
@@ -1004,7 +1192,7 @@ export default function App() {
     window.clearTimeout(viewMenuTimer);
     window.clearTimeout(connectionDialogTimer);
     window.clearTimeout(moreMenuTimer);
-    cancelAnimationFrame(chartUpdateFrame);
+    window.clearTimeout(settingsTimer);
 
     devices().forEach(connection => {
       if (startedDevices.has(connection.id)) {
@@ -1219,6 +1407,12 @@ export default function App() {
         <div class="device-card-heading">
         <strong>{connection.name}</strong>
         <span>{connection.channels.length} channels</span>
+        <button
+        class="small-action"
+        onClick={() => void disconnectDevice(connection)}
+        >
+        Disconnect
+        </button>
         </div>
 
         <div class="channel-list">
@@ -1226,9 +1420,10 @@ export default function App() {
         {channel => (
           <label class="channel-option">
           <input
-          type="checkbox"
+          type="radio"
+          name="selected-channel"
           checked={selectedChannelIds().includes(channel.id)}
-          onChange={() => toggleChannel(channel.id)}
+          onChange={() => setSelectedChannelIds([channel.id])}
           />
           <span>{channel.label}</span>
           </label>
@@ -1482,6 +1677,11 @@ export default function App() {
           <Trash2 size={18} aria-hidden="true" />
           <span>Clear active</span>
           </button>
+
+          <button class="dock-button" onClick={openSettings}>
+          <Settings size={18} aria-hidden="true" />
+          <span>Settings</span>
+          </button>
           </div>
 
           <div class="mobile-tools">
@@ -1535,6 +1735,17 @@ export default function App() {
           >
           <Trash2 size={17} aria-hidden="true" />
           <span>Clear active</span>
+          </button>
+
+          <button
+          class="dock-button"
+          onClick={() => {
+            closeMoreMenu();
+            openSettings();
+          }}
+          >
+          <Settings size={17} aria-hidden="true" />
+          <span>Settings</span>
           </button>
           </div>
           </Show>
@@ -1617,6 +1828,78 @@ export default function App() {
           </span>
           </button>
           </div>
+          </section>
+          </div>
+          </Show>
+
+          <Show when={settingsOpen()}>
+          <div
+          class="connection-backdrop"
+          classList={{ closing: settingsClosing() }}
+          onClick={event => {
+            if (event.target === event.currentTarget) closeSettings();
+          }}
+          >
+          <section
+          class="connection-dialog settings-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-title"
+          >
+          <div class="dialog-heading">
+          <div>
+          <h2 id="settings-title">Settings</h2>
+          <p>Adjust sampling and chart performance.</p>
+          </div>
+
+          <button
+          class="dialog-close"
+          aria-label="Close settings"
+          onClick={closeSettings}
+          >
+          ×
+          </button>
+          </div>
+
+          <label class="settings-field" for="sampling-rate">
+          <span>
+          <strong>Sampling rate</strong>
+          <small>Global rate for connected sensors.</small>
+          </span>
+          <span class="settings-rate-input">
+          <input
+          id="sampling-rate"
+          type="number"
+          min="0.1"
+          max="100"
+          step="0.1"
+          value={sampleRateHz()}
+          disabled={recordings().some(recording => recording.running)}
+          onChange={event =>
+            changeSampleRate(event.currentTarget.value)
+          }
+          />
+          <span>Hz</span>
+          </span>
+          </label>
+
+          <label class="settings-field settings-toggle">
+          <span>
+          <strong>Performance mode</strong>
+          <small>
+          Throttle chart redraws and decimate displayed points.
+          All readings are retained.
+          </small>
+          </span>
+          <input
+          type="checkbox"
+          checked={performanceMode()}
+          onChange={event => {
+            setPerformanceMode(event.currentTarget.checked);
+            scheduleChartUpdate();
+          }}
+          />
+          </label>
           </section>
           </div>
           </Show>
