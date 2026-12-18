@@ -149,7 +149,6 @@ export default function App() {
   let sampleFlushTimer: number | undefined;
   const startedDevices = new Set<string>();
   const deviceChannelConfigs = new Map<string, string>();
-  let lastBluetoothDevice: BluetoothDevice | undefined;
 
   const activeRecording = () =>
   recordings().find(recording => recording.id === activeRecordingId());
@@ -160,16 +159,6 @@ export default function App() {
     "Time (s)",
     activeRecording()?.channelLabel ?? "Measurement"
   ];
-
-  if (navigator.bluetooth) {
-    const originalRequestDevice = navigator.bluetooth.requestDevice.bind(navigator.bluetooth);
-
-    navigator.bluetooth.requestDevice = async options => {
-      const device = await originalRequestDevice(options);
-      lastBluetoothDevice = device;
-      return device;
-    };
-  }
 
   createEffect(() => {
     localStorage.setItem(
