@@ -560,34 +560,7 @@ export default function App() {
 
       connection.channels.forEach(channel => {
         channel.sensor.on("value-changed", changedSensor => {
-          const value = Number(changedSensor.value);
-          const now = performance.now();
-
-          setRecordings(previous =>
-          previous.map(recording => {
-            if (
-              !recording.running ||
-              recording.sourceChannelId !== channel.id
-            ) {
-              return recording;
-            }
-
-            return {
-              ...recording,
-              readings: [
-                ...recording.readings,
-                {
-                  time:
-                  recording.timeOffset +
-                  (now - recording.startedAt) / 1000,
-                       values: [value]
-                }
-              ]
-            };
-          })
-          );
-
-          scheduleChartUpdate();
+          queueSample(channel.id, performance.now(), Number(changedSensor.value));
         });
       });
 
@@ -606,14 +579,6 @@ export default function App() {
     } catch (error) {
       setStatus(`Could not connect: ${String(error)}`);
     }
-  }
-
-  function toggleChannel(channelId: string) {
-    setSelectedChannelIds(previous =>
-    previous.includes(channelId)
-    ? previous.filter(id => id !== channelId)
-    : [...previous, channelId]
-    );
   }
 
   function createRecording() {
