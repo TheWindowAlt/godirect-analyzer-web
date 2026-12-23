@@ -80,6 +80,19 @@ type ViewRange = {
   yMax: number;
 };
 
+function chartAnimation() {
+  return {
+    duration: 250,
+    easing: "easeOutQuad",
+    // Keep x instant so live scrolling doesn't smear horizontally.
+    x: { duration: 0 },
+    y: { duration: 250, easing: "easeOutQuad" },
+    // Blend line colors when switching active recordings.
+    colors: { duration: 250, easing: "easeOutQuad" },
+    resize: { duration: 0 }
+  };
+}
+
 const RECORDINGS_KEY = "gdx-analyzer-recordings";
 const SETTINGS_KEY = "gdx-analyzer-settings";
 
@@ -146,6 +159,12 @@ export default function App() {
   let chart: Chart | undefined;
   let chartUpdateTimer: number | undefined;
   let chartInteracting = false;
+  let skipAnimationOnce = false;
+  let lastPlotIds = "";
+  let interpFrame = 0;
+  let lastPlottedRecordings: Recording[] = [];
+  const liveTargets = new Map<string, { x: number; y: number }>();
+  const lastSampleAt = new Map<string, number>();
   let viewMenuTimer: number | undefined;
   let connectionDialogTimer: number | undefined;
   let moreMenuTimer: number | undefined;
@@ -290,6 +309,29 @@ export default function App() {
 
     chart.options.plugins!.decimation!.enabled = performanceMode();
 
+    // Only animate when the recording set changes (load/switch/compare).
+    // Live capture must stay instant: Chart.js restarts animations on every
+    // update, which freezes points mid-ease and corrupts the plotted line.
+    const ids = plottedRecordings.map(recording => recording.id).join(",");
+
+    let animation: any = false;
+    if (!performanceMode() && !chartInteracting && !skipAnimationOnce) {
+      if (ids !== lastPlotIds) animation = chartAnimation();
+    }
+    skipAnimationOnce = false;
+    chart.options.animation = animation;
+    lastPlotIds = ids;
+
+    lastPlottedRecordings = plottedRecordings;
+    liveTargets.clear();
+    for (const recording of plottedRecordings) {
+      if (!recording.running) continue;
+      const last = recording.readings[recording.readings.length - 1];
+      if (last && Number.isFinite(last.values[0])) {
+        liveTargets.set(recording.id, { x: last.time, y: last.values[0] });
+      }
+    }
+
     chart.data.datasets = plottedRecordings.map(recording => ({
       label: `${recording.name} · ${recording.channelLabel}`,
       pointRadius: 0,
@@ -302,7 +344,7 @@ export default function App() {
       .filter(point => Number.isFinite(point.y))
     }));
 
-    if (!chartInteracting) chart.update("none");
+    if (!chartInteracting) chart.update(animation ? undefined : "none");
   }
 
   function scheduleChartUpdate() {
@@ -938,7 +980,61 @@ export default function App() {
     })
     );
 
+    for (const recording of recordings()) {
+      if (
+        recording.running &&
+        recording.sourceChannelId &&
+        batch.some(sample => sample.channelId === recording.sourceChannelId)
+      ) {
+        lastSampleAt.set(recording.id, performance.now());
+      }
+    }
+
     scheduleChartUpdate();
+    startInterpolation();
+  }
+
+  // Smooth streaming: between real samples, ease the newest plotted point
+  // from the previous sample to its final value at 60fps.
+  function startInterpolation() {
+    if (interpFrame || performanceMode() || !chart) return;
+
+    const tick = () => {
+      if (
+        performanceMode() ||
+        chartInteracting ||
+        !recordings().some(recording => recording.running)
+      ) {
+        interpFrame = 0;
+        scheduleChartUpdate();
+        return;
+      }
+
+      const period = 1000 / sampleRateHz();
+      const now = performance.now();
+
+      chart!.data.datasets.forEach((dataset, index) => {
+        const recording = lastPlottedRecordings[index];
+        const target = recording && liveTargets.get(recording.id);
+        const points = dataset.data as { x: number; y: number }[];
+        if (!target || !recording?.running || points.length < 2) return;
+
+        const prev = points[points.length - 2];
+        if (!prev || typeof prev !== "object") return;
+
+        const elapsed = now - (lastSampleAt.get(recording.id) ?? now);
+        const t = Math.min(1, elapsed / period);
+        points[points.length - 1] = {
+          x: prev.x + (target.x - prev.x) * t,
+          y: prev.y + (target.y - prev.y) * t
+        };
+      });
+
+      chart!.update("none");
+      interpFrame = window.requestAnimationFrame(tick);
+    };
+
+    interpFrame = window.requestAnimationFrame(tick);
   }
 
   function toggleRecording(recording: Recording) {
@@ -1125,7 +1221,7 @@ export default function App() {
       type: "line",
       data: { datasets: [] },
       options: {
-        animation: false,
+        animation: performanceMode() ? false : chartAnimation(),
         responsive: true,
         maintainAspectRatio: false,
         scales: {
@@ -1156,9 +1252,11 @@ export default function App() {
               drag: { enabled: true, modifierKey: "shift" },
               onZoomStart: () => {
                 chartInteracting = true;
+                if (chart) chart.options.animation = false;
               },
               onZoomComplete: ({ chart: activeChart }) => {
                 chartInteracting = false;
+                skipAnimationOnce = true;
                 snapView(activeChart);
                 scheduleChartUpdate();
               }
@@ -1168,9 +1266,11 @@ export default function App() {
               mode: "xy",
               onPanStart: () => {
                 chartInteracting = true;
+                if (chart) chart.options.animation = false;
               },
               onPanComplete: ({ chart: activeChart }) => {
                 chartInteracting = false;
+                skipAnimationOnce = true;
                 snapView(activeChart);
                 scheduleChartUpdate();
               }
