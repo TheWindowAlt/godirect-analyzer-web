@@ -1531,6 +1531,16 @@ export default function App() {
     <img class="app-icon" src="/icon.svg" alt="" />
     <strong>Go Direct Analyzer</strong>
     <span class="app-version">v0.6.1</span>
+    <a
+    class="github-button"
+    href="https://github.com/TheWindowAlt/godirect-analyzer-web"
+    target="_blank"
+    rel="noreferrer noopener"
+    aria-label="View source on GitHub"
+    title="View source on GitHub"
+    >
+    <span class="github-mark" aria-hidden="true" />
+    </a>
     </div>
 
     <div class="topbar-status">{status()}</div>

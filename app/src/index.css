@@ -141,6 +141,31 @@ overflow: hidden;
   font-weight: 400;
 }
 
+.github-button {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  text-decoration: none;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.github-button:hover {
+  color: var(--text);
+  background: var(--button);
+}
+
+.github-mark {
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: url("/github.svg") center / contain no-repeat;
+  mask: url("/github.svg") center / contain no-repeat;
+}
+
 .topbar-status {
   margin-left: auto;
   color: var(--muted);
