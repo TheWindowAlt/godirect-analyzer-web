@@ -8,22 +8,29 @@
         </clipPath>
     </defs>
 
+    <!-- Dark sky: rounded top corners, bottom edge follows the jagged
+         graph line. Nothing dark exists under the light region, so the
+         light area's edges only ever blend with transparency. -->
+    <path d="M15 0 A15 15 0 0 0 0 15 L0 35 L8 40 L24 28 L40 30 L56 22 L64 21 L64 15 A15 15 0 0 0 49 0 Z"
+          fill="#17191b"/>
+
+    <text x="32" y="53" text-anchor="middle"
+          font-family="Roboto, sans-serif" font-size="58" font-weight="700"
+          fill="#e8e6e4">G</text>
+
     <g clip-path="url(#rounded)">
-        <rect width="64" height="64" fill="#17191b"/>
-
-        <text x="32" y="53" text-anchor="middle"
-              font-family="Roboto, sans-serif" font-size="58" font-weight="700"
-              fill="#e4e6e8">G</text>
-
         <path d="M-8 30 L8 40 L24 28 L40 30 L56 22 L72 20 V64 H-8Z"
-              fill="#8297aa"/>
+              fill="#e8e6e4"/>
+    </g>
 
-        <text x="32" y="53" text-anchor="middle"
-              font-family="Roboto, sans-serif" font-size="58" font-weight="700"
-              fill="#17191b" clip-path="url(#graph-area)">G</text>
+    <text x="32" y="53" text-anchor="middle"
+          font-family="Roboto, sans-serif" font-size="58" font-weight="700"
+          fill="#17191b" clip-path="url(#graph-area)">G</text>
 
+    <!-- Drawn last so the stroke covers every seam along the graph line. -->
+    <g clip-path="url(#rounded)">
         <path d="M-8 30 L8 40 L24 28 L40 30 L56 22 L72 20"
               fill="none" stroke="#40A1EB" stroke-width="3"
               stroke-linecap="round" stroke-linejoin="round"/>
-        </g>
-    </svg>
+    </g>
+</svg>
