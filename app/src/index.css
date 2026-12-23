@@ -1,11 +1,28 @@
+:root.theme-light {
+  color-scheme: light;
+  --bg: #e8e6e4;
+  --card: #e3e0de;
+  --dock: #dfdcd9;
+  --border: #c9c5c1;
+  --text: #1b1917;
+  --muted: #5e5853;
+  --accent: #36a2eb;
+  --button: #d6d2ce;
+  --danger: #c47777;
+  --success: #86b7a0;
+  --panel-gutter: 12px;
+  --panel-inner: 8px;
+}
+
 :root {
   color-scheme: dark;
   --bg: #17191b;
+  --card: #1c1f21;
   --dock: #202326;
   --border: #363a3e;
   --text: #e4e6e8;
   --muted: #a1a7ac;
-  --accent: #8297aa;
+  --accent: #36a2eb;
   --button: #292d31;
   --danger: #c47777;
   --success: #86b7a0;
@@ -271,7 +288,7 @@ overflow: hidden;
   justify-content: space-between;
   gap: 16px;
   padding: 11px 12px;
-  background: #1c1f21;
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 7px;
 }
@@ -402,8 +419,8 @@ td {
 }
 
 .dock-button.primary {
-  border-color: #526879;
-  background: #526879;
+  border-color: var(--border);
+  background: var(--accent);
   color: #fff;
   font-weight: 700;
 }
@@ -424,6 +441,10 @@ td {
 .small-action:hover:not(:disabled),
 .recording-icon-button:hover:not(:disabled) {
   border-color: var(--accent);
+}
+
+.dock-button.primary:hover:not(:disabled) {
+  border-color: #fff;
 }
 
 button:focus:not(:focus-visible) {
@@ -565,7 +586,7 @@ input:focus-visible {
 .recording-card {
   min-width: 0;
   padding: 7px 8px;
-  background: #1c1f21;
+  background: var(--card);
   border: 1px solid var(--border);
   border-radius: 7px;
 }
@@ -867,7 +888,7 @@ input:focus-visible {
 .connection-dialog {
   width: min(520px, calc(100vw - 40px));
   padding: 22px;
-  background: var(--dock);
+  background: var(--card);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 12px 40px #0007;

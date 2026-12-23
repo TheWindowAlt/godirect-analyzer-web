@@ -5,6 +5,7 @@ Go Direct Analyzer Web is a web app for using Go Direct sensors in your browser.
 ## Features
 ### Implemented
 * CSV data saving and loading
+* Local browser storage for recordings
 * Fully interactive graphing
 * Bluetooth and USB connection
 * Smooth animations and good UI
@@ -12,8 +13,8 @@ Go Direct Analyzer Web is a web app for using Go Direct sensors in your browser.
 * PWA with offline support
 * Record from multiple sensors simultaneously
 * Keep recordings separate or compare them
-### Planned
 * Theme system
+### Planned
 * Support for other sensor types and protocols
 ## [License](LICENSE)
 This project is licensed under [MIT](https://opensource.org/license/mit).

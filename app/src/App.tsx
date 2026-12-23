@@ -81,6 +81,7 @@ type ViewRange = {
 };
 
 const RECORDINGS_KEY = "gdx-analyzer-recordings";
+const SETTINGS_KEY = "gdx-analyzer-settings";
 
 const DEFAULT_VIEW: ViewRange = {
   xMin: 0,
@@ -138,7 +139,7 @@ export default function App() {
   const [sampleRateHz, setSampleRateHz] = createSignal(savedSettings.sampleRateHz);
   const [performanceMode, setPerformanceMode] = createSignal(savedSettings.performanceMode);
   const [autoSave, setAutoSave] = createSignal(savedSettings.autoSave ?? true);
-  const SETTINGS_KEY = "gdx-analyzer-settings";
+  const [theme, setTheme] = createSignal<"light" | "dark">(savedSettings.theme ?? "dark");
 
   let canvas!: HTMLCanvasElement;
   let fileInput!: HTMLInputElement;
@@ -170,10 +171,20 @@ export default function App() {
       JSON.stringify({
         sampleRateHz: sampleRateHz(),
         performanceMode: performanceMode(),
+        theme: theme(),
         autoSave: autoSave()
       })
     );
     document.documentElement.classList.toggle("performance-mode", performanceMode());
+    document.documentElement.classList.toggle("theme-light", theme() === "light");
+
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute(
+        "content",
+        theme() === "light" ? "#e8e6e4" : "#17191b"
+      );
+    }
   });
 
   // Auto-save recordings to localStorage
@@ -406,7 +417,7 @@ export default function App() {
   }
 
   function loadSettings() {
-    const fallback = { sampleRateHz: 4, performanceMode: false, autoSave: true };
+    const fallback = { sampleRateHz: 4, performanceMode: false, theme: "dark", autoSave: true };
 
     try {
       const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
@@ -418,6 +429,7 @@ export default function App() {
         ? rate
         : fallback.sampleRateHz,
         performanceMode: parsed.performanceMode === true,
+        theme: parsed.theme === "light" ? "light" : "dark",
         autoSave: parsed.autoSave !== false
       };
     } catch {
@@ -1940,6 +1952,22 @@ export default function App() {
           type="checkbox"
           checked={autoSave()}
           onChange={event => setAutoSave(event.currentTarget.checked)}
+          />
+          </label>
+
+          <label class="settings-field settings-toggle">
+          <span>
+          <strong>Light theme</strong>
+          <small>
+          Switch between light and dark colors.
+          </small>
+          </span>
+          <input
+          type="checkbox"
+          checked={theme() === "light"}
+          onChange={event =>
+            setTheme(event.currentTarget.checked ? "light" : "dark")
+          }
           />
           </label>
           </section>
