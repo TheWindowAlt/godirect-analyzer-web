@@ -14,7 +14,6 @@ Go Direct Analyzer Web is a web app for using Go Direct sensors in your browser.
 * Keep recordings separate or compare them
 ### Planned
 * Theme system
-* Local browser storage for recordings
 * Support for other sensor types and protocols
 ## [License](LICENSE)
 This project is licensed under [MIT](https://opensource.org/license/mit).

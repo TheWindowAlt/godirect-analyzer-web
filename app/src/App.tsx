@@ -14,6 +14,7 @@ import {
   Play,
   Plus,
   Radio,
+  Save,
   Square,
   Trash2,
   Usb,
@@ -79,6 +80,8 @@ type ViewRange = {
   yMax: number;
 };
 
+const RECORDINGS_KEY = "gdx-analyzer-recordings";
+
 const DEFAULT_VIEW: ViewRange = {
   xMin: 0,
   xMax: 60,
@@ -108,7 +111,7 @@ export default function App() {
   const [devices, setDevices] = createSignal<DeviceConnection[]>([]);
   const [selectedChannelIds, setSelectedChannelIds] =
   createSignal<string[]>([]);
-  const [recordings, setRecordings] = createSignal<Recording[]>([]);
+  const [recordings, setRecordings] = createSignal<Recording[]>(loadRecordings());
   const [activeRecordingId, setActiveRecordingId] = createSignal<string>();
   const [compareRecordingIds, setCompareRecordingIds] =
   createSignal<string[]>([]);
@@ -134,6 +137,7 @@ export default function App() {
   const savedSettings = loadSettings();
   const [sampleRateHz, setSampleRateHz] = createSignal(savedSettings.sampleRateHz);
   const [performanceMode, setPerformanceMode] = createSignal(savedSettings.performanceMode);
+  const [autoSave, setAutoSave] = createSignal(savedSettings.autoSave ?? true);
   const SETTINGS_KEY = "gdx-analyzer-settings";
 
   let canvas!: HTMLCanvasElement;
@@ -165,10 +169,16 @@ export default function App() {
       SETTINGS_KEY,
       JSON.stringify({
         sampleRateHz: sampleRateHz(),
-                     performanceMode: performanceMode()
+        performanceMode: performanceMode(),
+        autoSave: autoSave()
       })
     );
     document.documentElement.classList.toggle("performance-mode", performanceMode());
+  });
+
+  // Auto-save recordings to localStorage
+  createEffect(() => {
+    if (autoSave()) saveRecordings(recordings());
   });
 
   function dataTypeFor(label: string, unit = ""): string {
@@ -396,7 +406,7 @@ export default function App() {
   }
 
   function loadSettings() {
-    const fallback = { sampleRateHz: 4, performanceMode: false };
+    const fallback = { sampleRateHz: 4, performanceMode: false, autoSave: true };
 
     try {
       const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
@@ -407,10 +417,55 @@ export default function App() {
         Number.isFinite(rate) && rate >= 0.1 && rate <= 100
         ? rate
         : fallback.sampleRateHz,
-        performanceMode: parsed.performanceMode === true
+        performanceMode: parsed.performanceMode === true,
+        autoSave: parsed.autoSave !== false
       };
     } catch {
       return fallback;
+    }
+  }
+
+  // Recording storage
+  function loadRecordings() {
+    const fallback: Recording[] = [];
+
+    try {
+      const parsed = JSON.parse(localStorage.getItem(RECORDINGS_KEY) ?? "[]");
+
+      if (Array.isArray(parsed)) {
+        return parsed.map((r: any) => ({
+          id: r.id,
+          name: r.name || "Recording",
+          channelLabel: r.channelLabel,
+          dataType: r.dataType,
+          readings: Array.isArray(r.readings) ? r.readings : [],
+          running: false,
+          startedAt: r.startedAt || 0,
+          timeOffset: r.timeOffset || 0
+        }));
+      }
+    } catch {
+      // Corrupted data, use fallback
+    }
+    return fallback;
+  }
+
+  function saveRecordings(recordings: Recording[]) {
+    try {
+      localStorage.setItem(RECORDINGS_KEY, JSON.stringify(recordings));
+    } catch (error) {
+      console.error("Failed to save recordings:", error);
+      setStatus(`Storage full or error saving recordings`);
+    }
+  }
+
+  function deleteRecordingFromStorage(id: string) {
+    try {
+      const current = loadRecordings();
+      const updated = current.filter(r => r.id !== id);
+      localStorage.setItem(RECORDINGS_KEY, JSON.stringify(updated));
+    } catch (error) {
+      console.error("Failed to delete recording from storage:", error);
     }
   }
 
@@ -916,6 +971,8 @@ export default function App() {
     setCompareRecordingIds(previous =>
     previous.filter(id => id !== recording.id)
     );
+
+    deleteRecordingFromStorage(recording.id);
 
     if (activeRecordingId() === recording.id) {
       setActiveRecordingId(nextRecordings[0]?.id);
@@ -1620,6 +1677,11 @@ export default function App() {
           <span>Export active</span>
           </button>
 
+          <button class="dock-button" onClick={() => saveRecordings(recordings())}>
+          <Save size={18} aria-hidden="true" />
+          <span>Save now</span>
+          </button>
+
           <button
           class="dock-button"
           disabled={!activeRecording() || activeRecording()!.running}
@@ -1689,6 +1751,18 @@ export default function App() {
           >
           <Trash2 size={17} aria-hidden="true" />
           <span>Clear active</span>
+          </button>
+
+          <button
+          class="dock-button"
+          onClick={() => {
+            closeMoreMenu();
+            saveRecordings(recordings());
+            setStatus("Recordings saved.");
+          }}
+          >
+          <Save size={17} aria-hidden="true" />
+          <span>Save now</span>
           </button>
 
           <button
@@ -1852,6 +1926,20 @@ export default function App() {
             setPerformanceMode(event.currentTarget.checked);
             scheduleChartUpdate();
           }}
+          />
+          </label>
+
+          <label class="settings-field settings-toggle">
+          <span>
+          <strong>Auto-save recordings</strong>
+          <small>
+          Automatically save recordings to browser storage.
+          </small>
+          </span>
+          <input
+          type="checkbox"
+          checked={autoSave()}
+          onChange={event => setAutoSave(event.currentTarget.checked)}
           />
           </label>
           </section>
