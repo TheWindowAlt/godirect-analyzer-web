@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid
 import { Portal } from "solid-js/web";
 import { registerSW } from "virtual:pwa-register";
 import Chart from "chart.js/auto";
+import { LinearScale } from "chart.js";
 import { Colors } from "chart.js";
 import zoomPlugin from "chartjs-plugin-zoom";
 import godirect from "@vernier/godirect";
@@ -15,14 +16,40 @@ import {
   Plus,
   Radio,
   Save,
+  Settings,
   Square,
   Trash2,
   Usb,
-  X,
-  Settings
+  X
 } from "lucide-solid";
 
-Chart.register(zoomPlugin, Colors);
+// A linear scale whose ticks always sit on multiples of the step
+// (5s on x, 10 on y) regardless of the current min/max, so grid lines
+// scroll smoothly when panning instead of shifting their values.
+class AlignedLinearScale extends LinearScale {
+  static id = "alignedLinear";
+
+  buildTicks() {
+    const step = this.axis === "x" ? 5 : 10;
+    const min = this.min ?? 0;
+    const max = this.max ?? step;
+
+    const ticks: { value: number }[] = [];
+    for (
+      let value = Math.ceil(min / step) * step;
+      value <= max + 1e-9;
+      value += step
+    ) {
+      ticks.push({ value });
+    }
+    if (!ticks.length) {
+      ticks.push({ value: Math.ceil(min / step) * step });
+    }
+    return ticks as any;
+  }
+}
+
+Chart.register(zoomPlugin, Colors, AlignedLinearScale);
 
 type Sensor = {
   name?: string;
@@ -151,9 +178,8 @@ export default function App() {
   const savedSettings = loadSettings();
   const [sampleRateHz, setSampleRateHz] = createSignal(savedSettings.sampleRateHz);
   const [performanceMode, setPerformanceMode] = createSignal(savedSettings.performanceMode);
-  const [autoSave, setAutoSave] = createSignal(savedSettings.autoSave ?? true);
   const [theme, setTheme] = createSignal<"light" | "dark">(savedSettings.theme ?? "dark");
-
+  const [autoSave, setAutoSave] = createSignal(savedSettings.autoSave ?? true);
   let canvas!: HTMLCanvasElement;
   let fileInput!: HTMLInputElement;
   let chart: Chart | undefined;
@@ -364,22 +390,22 @@ export default function App() {
   }
 
   function snapView(activeChart: Chart) {
-    for (const [axis, step] of [["x", 5], ["y", 10]] as const) {
+    // Persist the panned/zoomed bounds as-is, with a light magnetic snap
+    // to the nearest grid line when within 0.05.
+    for (const axis of ["x", "y"] as const) {
       const scale = activeChart.scales[axis];
+      const step = axis === "x" ? 5 : 10;
+      let min = scale.min;
+      const max = scale.max;
 
-      const snapIfClose = (value: number) => {
-        const nearest = Math.round(value / step) * step;
-        return Math.abs(value - nearest) <= 1 ? nearest : value;
-      };
-
-      let min = snapIfClose(scale.min);
-      const max = snapIfClose(scale.max);
+      const nearest = Math.round(min / step) * step;
+      if (Math.abs(min - nearest) <= 1) min = nearest;
 
       if (axis === "x") min = Math.max(0, min);
 
       activeChart.options.scales![axis]!.min = min;
       activeChart.options.scales![axis]!.max =
-      max > min ? max : min + step;
+      max > min ? max : min + 1;
     }
 
     activeChart.update("none");
@@ -485,7 +511,7 @@ export default function App() {
 
     try {
       const parsed = JSON.parse(localStorage.getItem(RECORDINGS_KEY) ?? "[]");
-
+      
       if (Array.isArray(parsed)) {
         return parsed.map((r: any) => ({
           id: r.id,
@@ -1226,7 +1252,7 @@ export default function App() {
         maintainAspectRatio: false,
         scales: {
           x: {
-            type: "linear",
+            type: "alignedLinear",
             min: DEFAULT_VIEW.xMin,
             max: DEFAULT_VIEW.xMax,
             title: { display: true, text: "Time (s)" },
@@ -1234,6 +1260,7 @@ export default function App() {
                       grid: { color: "#343a3e" }
           },
           y: {
+            type: "alignedLinear",
             min: DEFAULT_VIEW.yMin,
             max: DEFAULT_VIEW.yMax,
             title: { display: true, text: "Measurement" },
