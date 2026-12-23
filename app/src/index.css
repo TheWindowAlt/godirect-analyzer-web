@@ -277,8 +277,7 @@ overflow: hidden;
 }
 
 .settings-dialog {
-  display: grid;
-  gap: 10px;
+  display: block;
 }
 
 .settings-field {
@@ -869,10 +868,18 @@ input:focus-visible {
 
 /* Connection dialog */
 
+.settings-dialog .drawer-content {
+  display: grid;
+  gap: 10px;
+}
+
 .connection-backdrop {
   position: fixed;
   z-index: 1100;
   inset: 0;
+  /* Track the dynamic viewport so dialogs center in the actually
+     visible area when browser chrome is showing (landscape). */
+  height: 100dvh;
   display: grid;
   place-items: center;
   padding: 20px;
@@ -887,12 +894,23 @@ input:focus-visible {
 
 .connection-dialog {
   width: min(520px, calc(100vw - 40px));
+  /* Never overflow the viewport (e.g. landscape phones): cap the
+     height and scroll the content instead. */
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
   padding: 22px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 12px 40px #0007;
   animation: dialog-in 150ms ease-out both;
+}
+
+/* Once opening has finished the animation is no longer declared, so
+   re-enabling animations (leaving performance mode) can't replay it. */
+.connection-backdrop.settled:not(.closing),
+.connection-backdrop.settled:not(.closing) .connection-dialog {
+  animation: none;
 }
 
 .connection-backdrop.closing .connection-dialog {
@@ -1229,24 +1247,66 @@ input:focus-visible {
     margin-right: auto;
   }
 
+  /* Dialogs slide up as a bottom drawer over a dimmed backdrop. */
   .connection-backdrop {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
     padding: 0;
-    background: var(--bg);
+    background: #0008;
   }
 
+  /* Transform-only bottom sheet: always full height, moved with
+     translateY between docked / pinned / closed positions. */
   .connection-dialog {
+    position: relative;
     width: 100%;
-    height: 100%;
+    height: 100dvh;
     overflow-y: auto;
-    padding: 20px 16px max(20px, env(safe-area-inset-bottom));
+    padding: 0;
     border: 0;
-    border-radius: 0;
-    box-shadow: none;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 30px #0006;
+    /* Off-screen until the content is measured. */
+    --drawer-rest: 100dvh;
+    transform: translateY(var(--drawer-rest));
+    animation: drawer-in 200ms ease-out;
   }
 
+  .drawer-content {
+    padding: 26px 16px max(20px, env(safe-area-inset-bottom));
+  }
+
+  .drawer-handle {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 26px;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .drawer-handle::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: var(--border);
+  }
+
+  .connection-dialog .dialog-heading {
+    touch-action: none;
+  }
+
+  /* Closing is handled in JS (slide + unmount), not with an
+     animation class, so it always starts from the current position. */
   .connection-options {
-    margin-top: 12vh;
+    margin-top: 12px;
   }
 }
 
@@ -1276,6 +1336,16 @@ input:focus-visible {
 @keyframes fade-out {
   from { opacity: 1; }
   to { opacity: 0; }
+}
+
+@keyframes drawer-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(var(--drawer-rest, 0px)); }
+}
+
+@keyframes drawer-out {
+  from { transform: translateY(0); }
+  to { transform: translateY(100%); }
 }
 
 @keyframes dialog-in {

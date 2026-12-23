@@ -1068,6 +1068,198 @@ export default function App() {
     interpFrame = window.requestAnimationFrame(tick);
   }
 
+  // Mobile bottom sheet: one full-height sheet moved only with
+  // translateY between docked / pinned / closed positions.
+  const isMobileLayout = () =>
+  window.matchMedia("(max-width: 800px)").matches;
+
+  const activeDrawers = new Set<HTMLElement>();
+
+  function applyDrawerLayout(dialog: HTMLElement, animate: boolean) {
+    if (!isMobileLayout()) return;
+    const offset = dockedOffset(dialog);
+
+    dialog.style.transition = animate ? "transform 200ms ease" : "none";
+    dialog.style.setProperty("--drawer-rest", `${offset}px`);
+    dialog.style.transform = `translateY(${
+      dialog.dataset.pinned === "1" ? 0 : offset
+    }px)`;
+  }
+
+  // Keep a drawer's position in sync with the current layout.
+  function syncDrawerLayout(dialog: HTMLElement) {
+    if (!dialog.isConnected) return;
+
+    if (isMobileLayout()) {
+      applyDrawerLayout(dialog, false);
+    } else {
+      // Desktop layout: drop all sheet positioning styles so the
+      // dialog centers normally.
+      dialog.style.transform = "";
+      dialog.style.transition = "";
+      dialog.style.removeProperty("--drawer-rest");
+    }
+  }
+
+  function handleDrawerResize() {
+    for (const dialog of activeDrawers) {
+      if (!dialog.isConnected) {
+        activeDrawers.delete(dialog);
+        continue;
+      }
+      syncDrawerLayout(dialog);
+    }
+  }
+
+  function dockedOffset(dialog?: HTMLElement) {
+    // Measure against the sheet's own height (100dvh) rather than
+    // window.innerHeight, which includes browser UI on some mobile
+    // browsers and would leave the docked content clipped.
+    const viewport = dialog?.offsetHeight || window.innerHeight;
+    const maxDocked = Math.min(viewport * 0.85, 640);
+    const content = dialog?.querySelector<HTMLElement>(".drawer-content");
+    const contentHeight = content ? content.scrollHeight : maxDocked;
+
+    return Math.max(viewport - Math.min(contentHeight, maxDocked), 0);
+  }
+
+  function drawerOffset(dialog: HTMLElement) {
+    return dialog.dataset.pinned === "1" ? 0 : dockedOffset(dialog);
+  }
+
+  function initDrawer(dialog: HTMLElement) {
+    // Drop the opening animation once it finishes. Otherwise toggling
+    // performance mode off (removing the global animation:none override)
+    // re-triggers it. The backdrop fades itself in, so it has to settle
+    // too, not just the dialog.
+    const backdrop = dialog.closest<HTMLElement>(".connection-backdrop");
+    window.setTimeout(() => {
+      backdrop?.classList.add("settled");
+    }, 220);
+
+    if (!isMobileLayout()) return;
+    dialog.dataset.pinned = "0";
+    activeDrawers.add(dialog);
+
+    const applyDock = () => syncDrawerLayout(dialog);
+
+    // Solid refs fire before children are attached, so measure after
+    // layout; keep re-measuring while the content resizes (fonts, wrap).
+    window.requestAnimationFrame(applyDock);
+
+    const content = dialog.querySelector(".drawer-content");
+    if (content) {
+      const observer = new ResizeObserver(applyDock);
+      observer.observe(content);
+    }
+  }
+
+  function startDrawerDrag(event: PointerEvent, close: () => void) {
+    if (!isMobileLayout()) return;
+
+    const target = event.target as HTMLElement;
+    if (
+      !target.closest(".drawer-handle") &&
+      !target.closest(".dialog-heading")
+    ) {
+      return;
+    }
+    if (target.closest(".dialog-close")) return;
+
+    const dialog = event.currentTarget as HTMLElement;
+    const startOffset = drawerOffset(dialog);
+    const docked = dockedOffset(dialog);
+    const startY = event.clientY;
+    let dy = 0;
+    let dragging = false;
+    let velocity = 0; // px per ms, from the latest pointer samples
+    let lastY = startY;
+    let lastTime = 0;
+
+    const move = (moveEvent: PointerEvent) => {
+      dy = moveEvent.clientY - startY;
+
+      const now = performance.now();
+      if (lastTime) {
+        velocity = (moveEvent.clientY - lastY) / Math.max(1, now - lastTime);
+      }
+      lastTime = now;
+      lastY = moveEvent.clientY;
+
+      if (!dragging && Math.abs(dy) > 6) dragging = true;
+      if (!dragging) return;
+
+      const offset = Math.min(
+        Math.max(startOffset + dy, 0),
+        window.innerHeight
+      );
+      dialog.style.transition = "none";
+      dialog.style.transform = `translateY(${offset}px)`;
+    };
+
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (!dragging) return;
+
+      const viewport = dialog.offsetHeight || window.innerHeight;
+      const offset = Math.min(Math.max(startOffset + dy, 0), viewport);
+      const wasPinned = startOffset < docked / 2;
+
+      let target: number;
+      if (dy < -100) {
+        target = 0; // pin
+      } else if (wasPinned && dy > 80) {
+        // From pinned, the whole span down to the docked position
+        // re-docks; only pushing ~80px past docked dismisses.
+        target =
+        offset > docked + 80 ? dialog.offsetHeight + 40 : docked;
+      } else if (dy > 80) {
+        target = dialog.offsetHeight + 40; // dismiss
+      } else {
+        target = offset < docked / 2 ? 0 : docked;
+      }
+
+      // Faster drags settle faster: 250ms for a slow release down to
+      // 25ms for a quick flick.
+      const duration = Math.round(
+        Math.min(250, Math.max(25, 250 - Math.abs(velocity) * 70))
+      );
+
+      dialog.dataset.pinned = target === 0 ? "1" : "0";
+      dialog.style.transition = `transform ${duration}ms ease`;
+      dialog.style.transform = `translateY(${target}px)`;
+
+      if (target > dialog.offsetHeight) {
+        dialog.style.animation = "none";
+        window.setTimeout(close, duration + 10);
+      }
+    };
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+
+  // Close from any drawer position by sliding out, then unmounting.
+  function dismissDrawer(event: MouseEvent, close: () => void) {
+    const activator = event.currentTarget as HTMLElement;
+    const dialog =
+    activator.closest<HTMLElement>(".connection-dialog") ??
+    activator.querySelector<HTMLElement>(".connection-dialog");
+
+    if (!isMobileLayout() || !dialog) {
+      close();
+      return;
+    }
+
+    dialog.style.animation = "none";
+    dialog.style.transition = "transform 200ms ease-in";
+    dialog.style.transform = `translateY(${dialog.offsetHeight + 40}px)`;
+    window.setTimeout(close, 210);
+  }
+
   function toggleRecording(recording: Recording) {
     if (recording.running) stopRecording(recording);
     else startRecording(recording);
@@ -1248,6 +1440,9 @@ export default function App() {
   }
 
   onMount(() => {
+    window.addEventListener("resize", handleDrawerResize);
+    window.addEventListener("orientationchange", handleDrawerResize);
+
     chart = new Chart(canvas, {
       type: "line",
       data: { datasets: [] },
@@ -1358,6 +1553,9 @@ export default function App() {
         }
       }
     });
+
+    window.removeEventListener("resize", handleDrawerResize);
+    window.removeEventListener("orientationchange", handleDrawerResize);
 
     chart?.destroy();
   });
@@ -1938,7 +2136,7 @@ export default function App() {
           classList={{ closing: connectionPickerClosing() }}
           onClick={event => {
             if (event.target === event.currentTarget) {
-              closeConnectionPicker();
+              dismissDrawer(event, closeConnectionPicker);
             }
           }}
           >
@@ -1947,7 +2145,11 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="connection-title"
+          ref={initDrawer}
+          onPointerDown={event => startDrawerDrag(event, closeConnectionPicker)}
           >
+          <div class="drawer-handle" />
+          <div class="drawer-content">
           <div class="dialog-heading">
           <div>
           <h2 id="connection-title">Connect a sensor</h2>
@@ -1957,7 +2159,7 @@ export default function App() {
           <button
           class="dialog-close"
           aria-label="Close"
-          onClick={closeConnectionPicker}
+          onClick={event => dismissDrawer(event, closeConnectionPicker)}
           >
           ×
           </button>
@@ -2000,6 +2202,7 @@ export default function App() {
           </span>
           </button>
           </div>
+          </div>
           </section>
           </div>
           </Show>
@@ -2009,15 +2212,21 @@ export default function App() {
           class="connection-backdrop"
           classList={{ closing: settingsClosing() }}
           onClick={event => {
-            if (event.target === event.currentTarget) closeSettings();
+            if (event.target === event.currentTarget) {
+              dismissDrawer(event, closeSettings);
+            }
           }}
           >
           <section
           class="connection-dialog settings-dialog"
           role="dialog"
+          ref={initDrawer}
           aria-modal="true"
           aria-labelledby="settings-title"
+          onPointerDown={event => startDrawerDrag(event, closeSettings)}
           >
+          <div class="drawer-handle" />
+          <div class="drawer-content">
           <div class="dialog-heading">
           <div>
           <h2 id="settings-title">Settings</h2>
@@ -2027,7 +2236,7 @@ export default function App() {
           <button
           class="dialog-close"
           aria-label="Close settings"
-          onClick={closeSettings}
+          onClick={event => dismissDrawer(event, closeSettings)}
           >
           ×
           </button>
@@ -2102,6 +2311,7 @@ export default function App() {
           }
           />
           </label>
+          </div>
           </section>
           </div>
           </Show>
