@@ -1363,7 +1363,7 @@ export default function App() {
     <div class="app-name">
     <img class="app-icon" src="/icon.svg" alt="" />
     <strong>Go Direct Analyzer</strong>
-    <span class="app-version">v0.5.2</span>
+    <span class="app-version">v0.6.0</span>
     </div>
 
     <div class="topbar-status">{status()}</div>
