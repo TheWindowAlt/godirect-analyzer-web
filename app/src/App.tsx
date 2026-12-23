@@ -2245,7 +2245,7 @@ export default function App() {
           <label class="settings-field" for="sampling-rate">
           <span>
           <strong>Sampling rate</strong>
-          <small>Global rate for connected sensors.</small>
+          <small>How often data is pulled from sensors</small>
           </span>
           <span class="settings-rate-input">
           <input
@@ -2268,8 +2268,7 @@ export default function App() {
           <span>
           <strong>Performance mode</strong>
           <small>
-          Throttle chart redraws and decimate displayed points.
-          All readings are retained.
+          Disables animations and throttles chart
           </small>
           </span>
           <input
