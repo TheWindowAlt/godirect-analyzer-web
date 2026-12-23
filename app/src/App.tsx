@@ -2285,7 +2285,7 @@ export default function App() {
           <span>
           <strong>Auto-save recordings</strong>
           <small>
-          Automatically save recordings to browser storage.
+          Automatically save recordings to browser storage
           </small>
           </span>
           <input
@@ -2299,7 +2299,7 @@ export default function App() {
           <span>
           <strong>Light theme</strong>
           <small>
-          Switch between light and dark colors.
+          Switch between light and dark colors
           </small>
           </span>
           <input
