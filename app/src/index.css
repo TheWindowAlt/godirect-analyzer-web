@@ -59,6 +59,49 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Radios and checkboxes are drawn from theme vars instead of the UA
+   palette, which only follows color-scheme. */
+input[type="radio"],
+input[type="checkbox"] {
+  margin: 0;
+  flex: 0 0 auto;
+  appearance: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="radio"]:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--bg);
+}
+
+input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='%2317191b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 80%;
+}
+
+/* SVG data URIs can't read CSS vars, so the tick is mirrored here. */
+:root.theme-light input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='%23e8e6e4' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+input[type="radio"]:disabled,
+input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 #root {
 height: 100dvh;
 min-height: 0;
@@ -329,8 +372,6 @@ overflow: hidden;
 .settings-toggle > input {
   width: 18px;
   height: 18px;
-  flex: 0 0 auto;
-  accent-color: var(--accent);
 }
 
 .panel-heading {
@@ -642,8 +683,6 @@ input:focus-visible {
 .compare-check input {
   width: 15px;
   height: 15px;
-  margin: 0;
-  accent-color: var(--accent);
 }
 
 .empty-note {
