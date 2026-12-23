@@ -23,9 +23,6 @@ import {
   X
 } from "lucide-solid";
 
-// A linear scale whose ticks always sit on multiples of the step
-// (5s on x, 10 on y) regardless of the current min/max, so grid lines
-// scroll smoothly when panning instead of shifting their values.
 class AlignedLinearScale extends LinearScale {
   static id = "alignedLinear";
 
@@ -111,10 +108,8 @@ function chartAnimation(): any {
   return {
     duration: 250,
     easing: "easeOutQuad",
-    // Keep x instant so live scrolling doesn't smear horizontally.
     x: { duration: 0 },
     y: { duration: 250, easing: "easeOutQuad" },
-    // Blend line colors when switching active recordings.
     colors: { duration: 250, easing: "easeOutQuad" },
     resize: { duration: 0 }
   };
@@ -232,7 +227,6 @@ export default function App() {
     }
   });
 
-  // Auto-save recordings to localStorage
   createEffect(() => {
     if (autoSave()) saveRecordings(recordings());
   });
@@ -335,9 +329,6 @@ export default function App() {
 
     chart.options.plugins!.decimation!.enabled = performanceMode();
 
-    // Only animate when the recording set changes (load/switch/compare).
-    // Live capture must stay instant: Chart.js restarts animations on every
-    // update, which freezes points mid-ease and corrupts the plotted line.
     const ids = plottedRecordings.map(recording => recording.id).join(",");
 
     let animation: any = false;
@@ -390,8 +381,6 @@ export default function App() {
   }
 
   function snapView(activeChart: Chart) {
-    // Persist the panned/zoomed bounds as-is, with a light magnetic snap
-    // to the nearest grid line when within 0.05.
     for (const axis of ["x", "y"] as const) {
       const scale = activeChart.scales[axis];
       const step = axis === "x" ? 5 : 10;
@@ -510,13 +499,12 @@ export default function App() {
     }
   }
 
-  // Recording storage
   function loadRecordings() {
     const fallback: Recording[] = [];
 
     try {
       const parsed = JSON.parse(localStorage.getItem(RECORDINGS_KEY) ?? "[]");
-      
+
       if (Array.isArray(parsed)) {
         return parsed.map((r: any) => ({
           id: r.id,
@@ -530,7 +518,6 @@ export default function App() {
         }));
       }
     } catch {
-      // Corrupted data, use fallback
     }
     return fallback;
   }
@@ -926,7 +913,6 @@ export default function App() {
       try {
         syncDeviceStreams(rolledBack);
       } catch {
-        // Preserve the original start error.
       }
 
       setStatus(`Could not start recording: ${String(error)}`);
@@ -1025,8 +1011,6 @@ export default function App() {
     startInterpolation();
   }
 
-  // Smooth streaming: between real samples, ease the newest plotted point
-  // from the previous sample to its final value at 60fps.
   function startInterpolation() {
     if (interpFrame || performanceMode() || !chart) return;
 
@@ -1068,8 +1052,6 @@ export default function App() {
     interpFrame = window.requestAnimationFrame(tick);
   }
 
-  // Mobile bottom sheet: one full-height sheet moved only with
-  // translateY between docked / pinned / closed positions.
   const isMobileLayout = () =>
   window.matchMedia("(max-width: 800px)").matches;
 
@@ -1086,15 +1068,12 @@ export default function App() {
     }px)`;
   }
 
-  // Keep a drawer's position in sync with the current layout.
   function syncDrawerLayout(dialog: HTMLElement) {
     if (!dialog.isConnected) return;
 
     if (isMobileLayout()) {
       applyDrawerLayout(dialog, false);
     } else {
-      // Desktop layout: drop all sheet positioning styles so the
-      // dialog centers normally.
       dialog.style.transform = "";
       dialog.style.transition = "";
       dialog.style.removeProperty("--drawer-rest");
@@ -1112,9 +1091,6 @@ export default function App() {
   }
 
   function dockedOffset(dialog?: HTMLElement) {
-    // Measure against the sheet's own height (100dvh) rather than
-    // window.innerHeight, which includes browser UI on some mobile
-    // browsers and would leave the docked content clipped.
     const viewport = dialog?.offsetHeight || window.innerHeight;
     const maxDocked = Math.min(viewport * 0.85, 640);
     const content = dialog?.querySelector<HTMLElement>(".drawer-content");
@@ -1128,10 +1104,6 @@ export default function App() {
   }
 
   function initDrawer(dialog: HTMLElement) {
-    // Drop the opening animation once it finishes. Otherwise toggling
-    // performance mode off (removing the global animation:none override)
-    // re-triggers it. The backdrop fades itself in, so it has to settle
-    // too, not just the dialog.
     const backdrop = dialog.closest<HTMLElement>(".connection-backdrop");
     window.setTimeout(() => {
       backdrop?.classList.add("settled");
@@ -1143,8 +1115,6 @@ export default function App() {
 
     const applyDock = () => syncDrawerLayout(dialog);
 
-    // Solid refs fire before children are attached, so measure after
-    // layout; keep re-measuring while the content resizes (fonts, wrap).
     window.requestAnimationFrame(applyDock);
 
     const content = dialog.querySelector(".drawer-content");
@@ -1172,7 +1142,7 @@ export default function App() {
     const startY = event.clientY;
     let dy = 0;
     let dragging = false;
-    let velocity = 0; // px per ms, from the latest pointer samples
+    let velocity = 0;
     let lastY = startY;
     let lastTime = 0;
 
@@ -1209,20 +1179,16 @@ export default function App() {
 
       let target: number;
       if (dy < -100) {
-        target = 0; // pin
+        target = 0;
       } else if (wasPinned && dy > 80) {
-        // From pinned, the whole span down to the docked position
-        // re-docks; only pushing ~80px past docked dismisses.
         target =
         offset > docked + 80 ? dialog.offsetHeight + 40 : docked;
       } else if (dy > 80) {
-        target = dialog.offsetHeight + 40; // dismiss
+        target = dialog.offsetHeight + 40;
       } else {
         target = offset < docked / 2 ? 0 : docked;
       }
 
-      // Faster drags settle faster: 250ms for a slow release down to
-      // 25ms for a quick flick.
       const duration = Math.round(
         Math.min(250, Math.max(25, 250 - Math.abs(velocity) * 70))
       );
@@ -1242,7 +1208,6 @@ export default function App() {
     window.addEventListener("pointercancel", end);
   }
 
-  // Close from any drawer position by sliding out, then unmounting.
   function dismissDrawer(event: MouseEvent, close: () => void) {
     const activator = event.currentTarget as HTMLElement;
     const dialog =
@@ -1549,7 +1514,6 @@ export default function App() {
         try {
           connection.device.stop();
         } catch {
-          // Ignore device cleanup errors while leaving the page.
         }
       }
     });

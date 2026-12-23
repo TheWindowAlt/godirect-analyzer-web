@@ -59,8 +59,6 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Radios and checkboxes are drawn from theme vars instead of the UA
-   palette, which only follows color-scheme. */
 input[type="radio"],
 input[type="checkbox"] {
   margin: 0;
@@ -91,7 +89,6 @@ input[type="checkbox"]:checked {
   background-size: 80%;
 }
 
-/* SVG data URIs can't read CSS vars, so the tick is mirrored here. */
 :root.theme-light input[type="checkbox"]:checked {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='%23e8e6e4' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
@@ -109,8 +106,6 @@ display: flex;
 flex-direction: column;
 overflow: hidden;
 }
-
-/* Header */
 
 .topbar {
   min-height: 50px;
@@ -157,8 +152,6 @@ overflow: hidden;
 .mobile-tabs {
   display: none;
 }
-
-/* Workspace */
 
 .workspace {
   flex: 1 1 auto;
@@ -214,8 +207,6 @@ overflow: hidden;
   width: 100%;
   height: 100%;
 }
-
-/* Desktop panel tabs */
 
 .panel-tabs {
   flex: 0 0 auto;
@@ -396,8 +387,6 @@ overflow: hidden;
   flex: 0 0 auto;
 }
 
-/* Data table */
-
 .table-wrap {
   flex: 1 1 auto;
   min-width: 0;
@@ -431,8 +420,6 @@ th {
 td {
   font-size: 13px;
 }
-
-/* Buttons */
 
 .dock-button,
 .small-action {
@@ -497,8 +484,6 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-/* Bottom dock */
-
 .control-dock {
   position: relative;
   z-index: 10;
@@ -525,8 +510,6 @@ input:focus-visible {
   flex-wrap: wrap;
   gap: 7px;
 }
-
-/* More menu: hidden on desktop, shown in the mobile dock */
 
 .mobile-tools {
   position: relative;
@@ -578,8 +561,6 @@ input:focus-visible {
   pointer-events: none;
   animation: more-out 100ms ease-in both;
 }
-
-/* Devices and recordings in the panel */
 
 .management-section {
   min-width: 0;
@@ -836,8 +817,6 @@ input:focus-visible {
   clip-path: inset(50%);
 }
 
-/* Chart view menu */
-
 .view-menu {
   position: fixed;
   z-index: 1000;
@@ -905,8 +884,6 @@ input:focus-visible {
   cursor: pointer;
 }
 
-/* Connection dialog */
-
 .settings-dialog .drawer-content {
   display: grid;
   gap: 10px;
@@ -916,8 +893,7 @@ input:focus-visible {
   position: fixed;
   z-index: 1100;
   inset: 0;
-  /* Track the dynamic viewport so dialogs center in the actually
-     visible area when browser chrome is showing (landscape). */
+
   height: 100dvh;
   display: grid;
   place-items: center;
@@ -933,8 +909,7 @@ input:focus-visible {
 
 .connection-dialog {
   width: min(520px, calc(100vw - 40px));
-  /* Never overflow the viewport (e.g. landscape phones): cap the
-     height and scroll the content instead. */
+
   max-height: calc(100dvh - 40px);
   overflow-y: auto;
   padding: 22px;
@@ -945,8 +920,6 @@ input:focus-visible {
   animation: dialog-in 150ms ease-out both;
 }
 
-/* Once opening has finished the animation is no longer declared, so
-   re-enabling animations (leaving performance mode) can't replay it. */
 .connection-backdrop.settled:not(.closing),
 .connection-backdrop.settled:not(.closing) .connection-dialog {
   animation: none;
@@ -1033,8 +1006,6 @@ input:focus-visible {
   color: var(--muted);
   font-size: 12px;
 }
-
-/* Mobile layout */
 
 @media (max-width: 800px) {
   .topbar {
@@ -1146,10 +1117,6 @@ input:focus-visible {
     display: none;
   }
 
-  /*
-   * Keep both panel views mounted. Sliding them instead of toggling display
-   * makes the Table ↔ Devices transition animate.
-   */
   .side-panel {
     position: relative;
     overflow: hidden;
@@ -1286,7 +1253,6 @@ input:focus-visible {
     margin-right: auto;
   }
 
-  /* Dialogs slide up as a bottom drawer over a dimmed backdrop. */
   .connection-backdrop {
     display: flex;
     flex-direction: column;
@@ -1295,8 +1261,6 @@ input:focus-visible {
     background: #0008;
   }
 
-  /* Transform-only bottom sheet: always full height, moved with
-     translateY between docked / pinned / closed positions. */
   .connection-dialog {
     position: relative;
     width: 100%;
@@ -1306,7 +1270,7 @@ input:focus-visible {
     border: 0;
     border-radius: 16px 16px 0 0;
     box-shadow: 0 -8px 30px #0006;
-    /* Off-screen until the content is measured. */
+
     --drawer-rest: 100dvh;
     transform: translateY(var(--drawer-rest));
     animation: drawer-in 200ms ease-out;
@@ -1342,8 +1306,6 @@ input:focus-visible {
     touch-action: none;
   }
 
-  /* Closing is handled in JS (slide + unmount), not with an
-     animation class, so it always starts from the current position. */
   .connection-options {
     margin-top: 12px;
   }
@@ -1364,8 +1326,6 @@ input:focus-visible {
     max-width: 160px;
   }
 }
-
-/* Animations */
 
 @keyframes fade-in {
   from { opacity: 0; }
