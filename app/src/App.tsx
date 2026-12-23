@@ -107,7 +107,7 @@ type ViewRange = {
   yMax: number;
 };
 
-function chartAnimation() {
+function chartAnimation(): any {
   return {
     duration: 250,
     easing: "easeOutQuad",
@@ -485,7 +485,12 @@ export default function App() {
   }
 
   function loadSettings() {
-    const fallback = { sampleRateHz: 4, performanceMode: false, theme: "dark", autoSave: true };
+    const fallback: {
+      sampleRateHz: number;
+      performanceMode: boolean;
+      theme: "light" | "dark";
+      autoSave: boolean;
+    } = { sampleRateHz: 4, performanceMode: false, theme: "dark", autoSave: true };
 
     try {
       const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
@@ -497,7 +502,7 @@ export default function App() {
         ? rate
         : fallback.sampleRateHz,
         performanceMode: parsed.performanceMode === true,
-        theme: parsed.theme === "light" ? "light" : "dark",
+        theme: (parsed.theme === "light" ? "light" : "dark") as "light" | "dark",
         autoSave: parsed.autoSave !== false
       };
     } catch {
@@ -1252,7 +1257,7 @@ export default function App() {
         maintainAspectRatio: false,
         scales: {
           x: {
-            type: "alignedLinear",
+            type: "alignedLinear" as any,
             min: DEFAULT_VIEW.xMin,
             max: DEFAULT_VIEW.xMax,
             title: { display: true, text: "Time (s)" },
@@ -1260,7 +1265,7 @@ export default function App() {
                       grid: { color: "#343a3e" }
           },
           y: {
-            type: "alignedLinear",
+            type: "alignedLinear" as any,
             min: DEFAULT_VIEW.yMin,
             max: DEFAULT_VIEW.yMax,
             title: { display: true, text: "Measurement" },
